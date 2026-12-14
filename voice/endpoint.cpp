@@ -8,6 +8,8 @@
 #include <io.h>
 #include <ksmedia.h>
 #include <mmdeviceapi.h>
+#include <functiondiscoverykeys_devpkey.h>
+#include <string>
 #include <vector>
 #include <wrl/client.h>
 using Microsoft::WRL::ComPtr;
@@ -22,8 +24,36 @@ double now() {
   QueryPerformanceFrequency(&f);
   return double(q.QuadPart) / f.QuadPart;
 }
-int main(int argc, char **argv) {
-  bool mic = argc == 2 && !strcmp(argv[1], "mic");
+int list_inputs(IMMDeviceEnumerator *enumerator) {
+  ComPtr<IMMDeviceCollection> devices;
+  HR(enumerator->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &devices));
+  UINT count;
+  HR(devices->GetCount(&count));
+  _setmode(_fileno(stdout), _O_U8TEXT);
+  for (UINT i = 0; i < count; ++i) {
+    ComPtr<IMMDevice> device;
+    ComPtr<IPropertyStore> properties;
+    if (FAILED(devices->Item(i, &device)) ||
+        FAILED(device->OpenPropertyStore(STGM_READ, &properties))) continue;
+    LPWSTR id = nullptr;
+    if (FAILED(device->GetId(&id))) continue;
+    PROPVARIANT name{};
+    properties->GetValue(PKEY_Device_FriendlyName, &name);
+    std::wstring label = name.vt == VT_LPWSTR && name.pwszVal ? name.pwszVal : id;
+    for (auto &c : label) if (c == L'\n' || c == L'\r' || c == L'\t') c = L' ';
+    wprintf(L"%ls\t%ls\n", id, label.c_str());
+    PropVariantClear(&name);
+    CoTaskMemFree(id);
+  }
+  return 0;
+}
+
+int wmain(int argc, wchar_t **argv) {
+  if (argc < 2) return 2;
+  bool mic = !wcscmp(argv[1], L"mic");
+  bool list = !wcscmp(argv[1], L"list-inputs");
+  if (!(argc == 2 && (mic || list || !wcscmp(argv[1], L"output"))) &&
+      !(mic && argc == 3)) return 2;
   _setmode(_fileno(stdout), _O_BINARY);
   HR(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
   ComPtr<IMMDeviceEnumerator> en;
@@ -32,7 +62,17 @@ int main(int argc, char **argv) {
   ComPtr<IAudioCaptureClient> cap;
   HR(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                       IID_PPV_ARGS(&en)));
-  HR(en->GetDefaultAudioEndpoint(mic ? eCapture : eRender, eMultimedia, &dev));
+  if (list) return list_inputs(en.Get());
+  if (mic && argc == 3) {
+    HR(en->GetDevice(argv[2], &dev));
+    ComPtr<IMMEndpoint> endpoint;
+    HR(dev.As(&endpoint));
+    EDataFlow flow;
+    HR(endpoint->GetDataFlow(&flow));
+    if (flow != eCapture) return 2;
+  } else {
+    HR(en->GetDefaultAudioEndpoint(mic ? eCapture : eRender, eMultimedia, &dev));
+  }
   HR(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &client));
   WAVEFORMATEX *w;
   HR(client->GetMixFormat(&w));

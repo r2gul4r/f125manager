@@ -1,18 +1,25 @@
 """WASAPI audio timestamps are in 100 ns QPC units, on the perf_counter clock."""
 
+import math
 import struct
 import subprocess
 import threading
+import time
 
 import numpy as np
 
+START_TIMEOUT = 2.5
+END_SILENCE = 1.5
+PREVIEW_SILENCE = 0.5
+MAX_LISTEN_SECONDS = 12.0
+
 
 class Endpoint:
-    def __init__(self, exe, kind):
+    def __init__(self, exe, kind, device=""):
         self.done = threading.Event()
         self.blocks = []
         self.proc = subprocess.Popen(
-            [exe, kind],
+            [exe, kind, device] if device else [exe, kind],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW,
@@ -20,7 +27,7 @@ class Endpoint:
         header = self.proc.stdout.read(4)
         if len(header) != 4:
             self.close()
-            raise RuntimeError(f"Windows default {kind} audio endpoint unavailable")
+            raise RuntimeError("선택한 마이크를 열 수 없어. Settings에서 입력 장치를 확인해." if device else f"Windows default {kind} audio endpoint unavailable")
         (self.rate,) = struct.unpack("<I", header)
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
@@ -60,28 +67,42 @@ class Endpoint:
         return start, pcm
 
 
-def listen(exe, vad):
-    mic = Endpoint(exe, "mic")
+def listen(exe, vad, play_chime, on_listening, device="", preview=None):
+    mic = Endpoint(exe, "mic", device)
     try:
-        while not mic.done.wait(0.13):
+        play_chime()
+        listen_from = time.perf_counter()
+        on_listening()
+        checked = 0
+        while True:
+            mic.done.wait(0.12)
+            elapsed = time.perf_counter() - listen_from
             base, pcm = mic.signal()
-            if pcm is None:
-                continue
-            audio = np.interp(
-                np.arange(0, len(pcm), mic.rate / 16000), np.arange(len(pcm)), pcm
-            ).astype(np.float32)
-            n = len(audio) // 512 * 512
-            if n < 4096:
-                continue
-            probs = vad(audio[:n].copy()).ravel()
-            voiced = np.flatnonzero(probs >= 0.43)
-            if len(voiced) < 4:
-                if len(audio) > 16000 * 8:
-                    break
-                continue
-            last = (int(voiced[-1]) + 1) * 512
-            if (len(audio) - last) >= 10400 or len(audio) >= 16000 * 15:
-                return audio[: last + 3200], base + last / 16000
+            if pcm is not None:
+                start = max(0, math.ceil((listen_from - base) * mic.rate))
+                clip = pcm[start:start + round(MAX_LISTEN_SECONDS * mic.rate)]
+                if len(clip) - checked >= mic.rate * 0.06:
+                    checked = len(clip)
+                    audio = np.interp(np.arange(0, len(clip), mic.rate / 16000),
+                                      np.arange(len(clip)), clip).astype(np.float32)
+                    n = len(audio) // 512 * 512
+                    voiced = np.flatnonzero(vad(audio[:n].copy()).ravel() >= 0.43)
+                    if len(voiced) >= 3:
+                        end_sample = (int(voiced[-1]) + 1) * 512
+                        silence = (len(audio) - end_sample) / 16000
+                        if silence >= PREVIEW_SILENCE:
+                            utterance = audio[:end_sample + 3200]
+                            end = base + start / mic.rate + end_sample / 16000
+                            if silence >= END_SILENCE:
+                                return utterance, end
+                            if preview is not None:
+                                preview(utterance, end)
+                    elif elapsed >= START_TIMEOUT:
+                        break
+            if elapsed >= MAX_LISTEN_SECONDS + 0.25:
+                raise ValueError("무전이 너무 길거나 끝을 감지하지 못했어. 다시 말해줘.")
+            if mic.done.is_set() or (not checked and elapsed >= START_TIMEOUT):
+                break
         raise ValueError("음성을 못 들었어. UDP 3번을 다시 누르고 말해줘.")
     finally:
         mic.close()

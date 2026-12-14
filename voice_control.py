@@ -19,6 +19,10 @@ class Microphone:
         self.turn_key = None
         self.lock = Lock()
         self.status = "off"
+        self.last_late = None
+        self.late_actions = set()
+        self.strategy_context = None
+        self.strategy_events = set()
         self.result = {}
 
     def state(self):
@@ -94,8 +98,48 @@ class Microphone:
                     self.status = "error"
             return True
 
+    def announce_late(self, session, tyre, lap, call):
+        # All dashboard sockets share this worker. Drop busy or duplicate calls.
+        identity = (session, tyre)
+        catch = call.get("catchLaps")
+        urgent = catch is not None and catch <= 2
+        action = (call.get("kind"), call.get("target"), call["action"], call["tyre"] if call["action"] == "box" else None,
+                  urgent, call.get("acceptanceKey"), call.get("eventKey"))
+        with self.lock:
+            if self.process is None or self.status != "ready":
+                return False
+            context = (session,call.get("acceptanceKey"))
+            if context != self.strategy_context:
+                self.strategy_context = context
+                self.strategy_events.clear()
+            event = call.get("eventKey")
+            if event and event in self.strategy_events:
+                return False
+            if self.last_late:
+                old_identity, old_lap, old_action = self.last_late
+                if (old_identity, old_lap) != (identity, lap):
+                    self.late_actions.clear()
+                if old_identity == identity and old_lap <= lap and old_action == action:
+                    return False
+            if action in self.late_actions:
+                return False
+            try:
+                self.process.stdin.write("announce " + json.dumps(call["speech"]) + "\n")
+                self.process.stdin.flush()
+            except (OSError, ValueError):
+                self.status = "error"
+                return False
+            self.last_late = (identity, lap, action)
+            self.late_actions.add(action)
+            if event:
+                self.strategy_events.add(event)
+            self.status = "speaking"
+            return True
+
     def disable(self):
         with self.lock:
+            self.last_late = None
+            self.late_actions.clear()
             self.turn_key = None
             p, self.process, self.status = self.process, None, "off"
             self.result = {}
