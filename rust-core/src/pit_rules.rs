@@ -19,6 +19,7 @@ pub(crate) struct Profile {
 #[derive(Deserialize)]
 struct Tier {
     routine: [u32; 2],
+    offsets: Vec<u32>,
     wing: u32,
 }
 #[derive(Deserialize)]
@@ -64,6 +65,16 @@ impl Profile {
         let low = tiers.iter().map(|t| t.routine[0]).min().unwrap();
         let high = tiers.iter().map(|t| t.routine[1]).max().unwrap();
         low.midpoint(high)
+    }
+
+    /// Outer envelope, including all training tiers and minigame outcomes.
+    /// Used to label visits and to filter prior services in the independent
+    /// exit simulation. A long stop does not identify a crew error.
+    pub(crate) fn routine_bounds(self) -> (u32, u32) {
+        self.tiers().iter().fold((u32::MAX, 0), |(lo, hi), t| {
+            let offset = t.offsets.iter().max().copied().unwrap_or(0);
+            (lo.min(t.routine[0]), hi.max(t.routine[1] + offset))
+        })
     }
 }
 

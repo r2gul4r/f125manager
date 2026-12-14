@@ -96,6 +96,53 @@ pub(crate) fn groups(samples: impl Iterator<Item = Observation>) -> BTreeMap<Con
 mod tests {
     use super::*;
     #[test]
+    fn timer_needs_matched_boundaries_and_monotonic_readings() {
+        let mut row = [0; 57];
+        row[46] = 1;
+        let mut clock = LaneClock::default();
+        for (t, lane) in [(1000, 10u16), (8000, 7010), (23000, 22010)] {
+            row[47..49].copy_from_slice(&lane.to_le_bytes());
+            clock.observe(&row, t);
+        }
+        assert_eq!(clock.elapsed(23016), Some(22026));
+        assert_eq!(clock.elapsed(24000), None);
+        row[47..49].copy_from_slice(&50u16.to_le_bytes());
+        clock.observe(&row, 23032);
+        assert_eq!(clock.elapsed(23048), None);
+        let mut partial = LaneClock::default();
+        for (t, lane) in [(1000, 14000u16), (3000, 16000)] {
+            row[47..49].copy_from_slice(&lane.to_le_bytes());
+            partial.observe(&row, t);
+        }
+        assert_eq!(partial.elapsed(3016), None);
+    }
+
+    #[test]
+    fn neutral_uses_relative_delta_changes_not_absolute_driver_delta() {
+        let mut rows = [[0; 57]; 4];
+        for (i, r) in rows.iter_mut().enumerate() {
+            r[32] = [4, 1, 2, 3][i];
+            r[45] = 2;
+            r[17..19].copy_from_slice(&[12000u16, 0, 5000, 10000][i].to_le_bytes());
+            r[28..32].copy_from_slice(&[1f32, 5., 10., 15.][i].to_le_bytes());
+        }
+        let normal = Visit::start(rows.as_flattened(), 0, 0, 5000);
+        let neutral = normal.clone().neutral(rows.as_flattened(), true);
+        let mut end = rows;
+        end[0][49] = 1;
+        for (i, r) in end.iter_mut().enumerate() {
+            r[17..19].copy_from_slice(&[32000u16, 0, 7000, 20000][i].to_le_bytes());
+            r[28..32].copy_from_slice(&[2f32, 6., 11., 25.][i].to_le_bytes());
+        }
+        let measured = |mut v: Visit| {
+            v.update(end.as_flattened(), &end[0], 25000);
+            v.loss(end.as_flattened(), &end[0], 25000)
+        };
+        assert_eq!(measured(normal), Some((18000, 0)));
+        assert_eq!(measured(neutral), Some((19000, 0)));
+    }
+
+    #[test]
     fn transit_loss_requires_two_continuous_on_track_references() {
         fn rows(t: u64, invalid_peer: bool) -> Vec<u8> {
             let mut rows = vec![0; 57 * 3];
@@ -276,12 +323,12 @@ impl Transit {
         }
     }
 
-    fn loss(&self, me: &[u8], ms: u64) -> Option<(u32, u8)> {
+    fn loss(&self, me: &[u8], elapsed_ms: u64) -> Option<(u32, u8)> {
         let exit = distance(me, self.length)?;
         if exit <= self.entry || exit - self.entry >= f64::from(self.length) {
             return None;
         }
-        let elapsed = ms.checked_sub(self.start_ms)? as f64;
+        let elapsed = elapsed_ms as f64;
         let mut losses: Vec<_> = self
             .traces
             .iter()
@@ -303,14 +350,77 @@ impl Transit {
     }
 }
 
+// The timer is *gross* time in the lane, not time lost. It is only valid
+// while active. The first non-active packet usually contains a zero.
+#[derive(Clone, Default)]
+pub(crate) struct LaneClock {
+    first: Option<(u64, u16)>,
+    last: Option<(u64, u16)>,
+    broken: bool,
+}
+
+impl LaneClock {
+    pub(crate) fn observe(&mut self, me: &[u8], ms: u64) {
+        if me[46] != 1 {
+            return;
+        }
+        let time = u16::from_le_bytes([me[47], me[48]]);
+        if self.last.is_some_and(|(t, value)| t > ms || value > time) {
+            self.broken = true;
+        }
+        self.first.get_or_insert((ms, time));
+        self.last = Some((ms, time));
+    }
+
+    pub(crate) fn elapsed(&self, exit: u64) -> Option<u64> {
+        let (first, initial) = self.first?;
+        let (last, value) = self.last?;
+        let tail = exit.checked_sub(last)?;
+        // At least two readings and fresh boundaries. A timer already well
+        // underway implies a partial entry, e.g. reconnect inside the lane.
+        if self.broken
+            || initial > 500
+            || tail > 500
+            || value <= initial
+            || last
+                .checked_sub(first)?
+                .abs_diff(u64::from(value - initial))
+                > 500
+        {
+            return None;
+        }
+        Some(u64::from(value) + tail)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Visit {
     entry_gaps: Vec<Option<i32>>,
+    neutral_deltas: Vec<Option<f32>>,
+    clock: LaneClock,
+    entry_ms: u64,
     serviced: bool,
     transit: Option<Transit>,
 }
 
 impl Visit {
+    // Under SC/VSC a reference car can gain seconds by consuming its delta.
+    // Compare changes between peers, never charge a driver's absolute delta.
+    pub fn neutral(mut self, rows: &[u8], active: bool) -> Self {
+        if active {
+            self.neutral_deltas = rows
+                .as_chunks::<57>()
+                .0
+                .iter()
+                .map(|row| {
+                    let value = f32::from_le_bytes(row[28..32].try_into().unwrap());
+                    (value.is_finite() && value != 0.).then_some(value)
+                })
+                .collect();
+        }
+        self
+    }
+
     pub(crate) fn start(rows: &[u8], player: usize, ms: u64, length: u16) -> Self {
         let me = &rows[player * 57..];
         let entry_gaps = rows
@@ -322,14 +432,20 @@ impl Visit {
                 (slot != player && valid_gap(me) && on_track(r)).then(|| gap(me) - gap(r))
             })
             .collect();
+        let mut clock = LaneClock::default();
+        clock.observe(me, ms);
         Self {
             entry_gaps,
+            neutral_deltas: Vec::new(),
+            clock,
+            entry_ms: ms,
             serviced: false,
             transit: Transit::start(rows, player, ms, length),
         }
     }
 
     pub(crate) fn update(&mut self, rows: &[u8], me: &[u8], ms: u64) {
+        self.clock.observe(me, ms);
         if let Some(transit) = &mut self.transit {
             transit.update(rows, ms, me[34] != 2 && me[46] != 1);
         }
@@ -341,14 +457,56 @@ impl Visit {
         self.serviced |= u16::from_le_bytes([me[49], me[50]]) > 0;
     }
 
-    pub(crate) fn loss(self, rows: &[u8], me: &[u8], ms: u64) -> Option<(u32, u8)> {
+    pub(crate) fn lane_ms(&self, ms: u64) -> Option<u64> {
+        let lane = self.clock.elapsed(ms)?;
+        (lane.abs_diff(ms.checked_sub(self.entry_ms)?) <= 500).then_some(lane)
+    }
+
+    pub(crate) fn loss(mut self, rows: &[u8], me: &[u8], ms: u64) -> Option<(u32, u8)> {
         if !self.serviced {
             return None;
         }
+        if !self.neutral_deltas.is_empty() {
+            let mut shifts: Vec<_> = self
+                .neutral_deltas
+                .iter()
+                .zip(rows.as_chunks::<57>().0)
+                .enumerate()
+                .filter_map(|(i, (entry, row))| {
+                    self.entry_gaps[i]?;
+                    let end = f32::from_le_bytes(row[28..32].try_into().unwrap());
+                    let diff = end - (*entry)?;
+                    (diff.is_finite() && end != 0.).then_some((diff, i))
+                })
+                .collect();
+            if shifts.len() >= 3 {
+                shifts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+                let mid = shifts[shifts.len() / 2].0;
+                shifts.sort_unstable_by(|a, b| (a.0 - mid).abs().total_cmp(&(b.0 - mid).abs()));
+                let limit = (3. * (shifts[shifts.len() / 2].0 - mid).abs()).max(1.);
+                for (diff, i) in shifts {
+                    if (diff - mid).abs() > limit {
+                        self.entry_gaps[i] = None;
+                        if let Some(t) = self.transit.as_mut() {
+                            t.traces[i] = None;
+                        }
+                    }
+                }
+            }
+        }
+        let elapsed = ms.checked_sub(self.entry_ms)?;
+        let lane = self.lane_ms(ms);
+        let transit = self.transit.as_ref().and_then(|t| t.loss(me, elapsed));
+        // Same-section transit avoids stale sector gaps at the exit. Use only
+        // matched boundaries, never subtract a full lap or add service twice.
+        if let (Some(_), Some(measured)) = (lane, transit) {
+            return Some(measured);
+        }
         self.delta(rows, me)
             .filter(|v| (1000..=120000).contains(v))
+            .filter(|v| lane.is_none_or(|gross| u64::from(*v) < gross))
             .map(|v| (v, 0))
-            .or_else(|| self.transit?.loss(me, ms))
+            .or(transit)
     }
 
     pub(crate) fn delta(&self, rows: &[u8], me: &[u8]) -> Option<u32> {

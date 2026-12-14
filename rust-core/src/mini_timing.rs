@@ -18,6 +18,7 @@ struct CarSplits {
     ineligible: bool,
     approaching_start: bool,
     crossings: [Option<u32>; 25],
+    launch: [Option<u32>; 8],
     best: Times,
     finished: Option<FinishedLap>,
 }
@@ -107,6 +108,11 @@ impl MiniTiming {
                 }
                 *car = CarSplits {
                     lap,
+                    launch: if next && lap == 2 && !car.ineligible && !flying_start {
+                        std::array::from_fn(|i| car.crossings[i])
+                    } else {
+                        [None; 8]
+                    },
                     best: car.best,
                     finished,
                     ..Default::default()
@@ -136,6 +142,18 @@ impl MiniTiming {
                 }
             }
         }
+    }
+
+    // Replace only the time already driven, up to a common distance marker.
+    // No extrapolation from straight-line speed or a different car's grid slot.
+    pub(crate) fn launch_delta(&self, slot: usize) -> Option<i64> {
+        let car = self.cars.get(slot)?;
+        if car.ineligible || car.lap != 2 || car.crossings[8].is_some() {
+            return None;
+        }
+        (1..8)
+            .rev()
+            .find_map(|i| Some(i64::from(car.crossings[i]?) - i64::from(car.launch[i]?)))
     }
 
     pub(crate) fn showing_last(&self, slot: usize) -> bool {
@@ -192,6 +210,22 @@ mod tests {
         row[44] = 4;
         row[45] = 2;
         row
+    }
+
+    #[test]
+    fn launch_delta_needs_a_shared_valid_marker_and_sequential_laps() {
+        let mut minis = MiniTiming::default();
+        let bounds = [0., 800., 1600., 2400.];
+        minis.observe(&car(1, 0., 0, false), bounds);
+        minis.observe(&car(1, 100., 1900, false), bounds);
+        minis.observe(&car(2, 0., 0, false), bounds);
+        assert_eq!(minis.launch_delta(0), None);
+        minis.observe(&car(2, 100., 800, false), bounds);
+        assert_eq!(minis.launch_delta(0), Some(-1100));
+        minis.observe(&car(2, 120., 950, true), bounds);
+        assert_eq!(minis.launch_delta(0), None);
+        minis.observe(&car(3, 0., 0, false), bounds);
+        assert_eq!(minis.launch_delta(0), None);
     }
 
     #[test]

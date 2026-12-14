@@ -17,11 +17,39 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn tyre_inventory(t: &[u8]) -> Vec<(u8, u8, bool, u8, i16, bool)> {
+    t[30..230]
+        .as_chunks::<10>()
+        .0
+        .iter()
+        .enumerate()
+        .filter(|(_, set)| matches!(set[1], 7 | 8 | 16..=18) && set[2] <= 100)
+        .map(|(index, set)| {
+            (
+                set[1],
+                set[2],
+                set[3] == 1,
+                if set[6] > 0 {
+                    set[5].min(set[6])
+                } else {
+                    set[5]
+                },
+                i16::from_le_bytes([set[7], set[8]]),
+                index == usize::from(t[230]),
+            )
+        })
+        .collect()
+}
+
 fn u16_at(b: &[u8], i: usize) -> u16 {
     u16::from_le_bytes([b[i], b[i + 1]])
 }
 pub(crate) fn u32_at(b: &[u8], i: usize) -> u32 {
     u32::from_le_bytes(b[i..i + 4].try_into().unwrap())
+}
+fn game_ms(packet: &[u8]) -> Option<u64> {
+    let seconds = f32::from_bits(u32_at(packet, 15));
+    (seconds.is_finite() && seconds >= 0.).then(|| (seconds * 1000.).round() as u64)
 }
 pub(crate) fn split(b: &[u8], i: usize) -> u32 {
     u32::from(u16_at(b, i)) + 60000 * u32::from(b[i + 2])
@@ -29,7 +57,7 @@ pub(crate) fn split(b: &[u8], i: usize) -> u32 {
 
 // A missing leader clock is recoverable from the adjacent timing clocks on the
 // same frame. Refuse inconsistent neighbours after a pass or at a timing reset.
-fn race_gap(rows: &[u8], car: &[u8]) -> Option<u32> {
+pub(crate) fn race_gap(rows: &[u8], car: &[u8]) -> Option<u32> {
     let direct = split(car, 17);
     if car[32] == 1 {
         return Some(0);
@@ -289,9 +317,13 @@ fn length(format: u16, id: u8) -> Option<usize> {
         4 => (1284, 1470),
         6 => (1352, 1448),
         7 => (1239, 1445),
+        8 => (1042, 1134),
         10 => (1041, 1133),
         11 => (1460, 1460),
         12 => (231, 231),
+        13 => (273, 273),
+        15 => (1131, 1231),
+        16 if format == 2026 => (0, 269),
         _ => return None,
     };
     Some(if format == 2026 { sizes.1 } else { sizes.0 })
@@ -300,14 +332,23 @@ fn length(format: u16, id: u8) -> Option<usize> {
 type TracePoint = (f32, u16, Option<u8>, Option<u8>, Option<f32>, f32);
 // Frame, event code, involved driver, lap and event-specific wire fields.
 type TimingEvent = (u32, String, u8, u8, Vec<u8>);
+// The persisted loss observations stay unchanged. Slot and holds are only
+// used in this session's separate exit-order simulation.
+type FieldLoss = (u32, Observation, u8, Option<crate::pit_progress::Completed>);
 #[derive(Default, Clone)]
 pub(crate) struct Feed {
+    evidence: crate::strategy_evidence::Evidence,
     exit_timing: crate::exit_timing::ExitTiming,
+    lane_watch: crate::pit_progress::Watch,
     minis: crate::mini_timing::MiniTiming,
     practice: crate::practice::Practice,
     trace: Arc<BTreeMap<(u8, u8), (u32, TracePoint)>>,
     trace_driver: Option<u8>,
     slow_laps: BTreeMap<(u8, u8), u32>,
+    neutral_stops: BTreeMap<(u8, u8), u32>,
+    // Public evidence only. A penalty instruction or falling damage reading
+    // disqualifies this visit as an example of normal strategy timing.
+    exceptional_stops: BTreeMap<(u8, u8), u32>,
     trends: [crate::pace::GapTrend; 2],
     lap_battles: [crate::pace::LapBattle; 2],
     pub(crate) history: History,
@@ -315,7 +356,7 @@ pub(crate) struct Feed {
     neutral_loss: [Option<(u32, usize)>; 2],
     field_inside: Vec<Option<bool>>,
     field_visits: BTreeMap<usize, FieldVisit>,
-    pub(crate) field_losses: Vec<(u32, Observation)>,
+    pub(crate) field_losses: Vec<FieldLoss>,
     visit: Option<Visit>,
     pub(crate) legacy_pit_prior: bool,
     game_pit_prior: Option<u32>,
@@ -323,6 +364,8 @@ pub(crate) struct Feed {
     pub(crate) stops: Vec<Stop>,
     pub(crate) stop_history: Vec<Stop>,
     prediction: Option<u8>,
+    rejoin_exposure: Option<crate::rejoin::Exposure>,
+    incomplete_exposure: Option<(u32, u8, u8, u8, u32)>,
     last_rejoin: Option<(u8, u8)>,
     rejoin_clock: Option<(u64, u8)>,
     entry_equipment: Equipment,
@@ -348,18 +391,31 @@ pub(crate) struct Feed {
     buttons_held: u32,
     pressed_actions: VecDeque<u8>,
     lap_at: Option<Instant>,
+    session_at: Option<Instant>,
     accepted: u64,
     rejected: u64,
     fault: Option<String>,
 }
 #[derive(Clone)]
 struct FieldVisit {
+    entry_lap: u8,
     safety: u8,
     wet: Option<bool>,
     track: i8,
     measurement: Visit,
     equipment: Equipment,
     service_ms: u16,
+}
+
+impl FieldVisit {
+    fn repair_observed(&self, current: Equipment) -> bool {
+        self.equipment
+            .damage
+            .zip(current.damage)
+            .is_some_and(|((_, before), (_, now))| {
+                now.iter().zip(before).any(|(new, old)| *new < old)
+            })
+    }
 }
 
 impl Feed {
@@ -399,9 +455,16 @@ impl Feed {
             .packets
             .get(&(1, 0))
             .and_then(|s| self.rain_class(s[29]));
+        // My Team cars and pit crews can change across saves and upgrades.
+        // Price these races from this session's stops and circuit geometry.
+        let my_team = self
+            .packets
+            .get(&(1, 0))
+            .is_some_and(|s| matches!(s[694], 27 | 79));
         let groups = groups(
             self.history
                 .iter()
+                .filter(|_| !my_team)
                 .copied()
                 .chain(self.observations(track))
                 .filter(|s| {
@@ -448,7 +511,7 @@ impl Feed {
             .packets
             .get(&(1, 0))
             .filter(|_| !self.legacy_pit_prior)
-            .and_then(|s| crate::track_pits::estimate(s, self.format));
+            .and_then(|s| crate::track_pits::estimate(s, self.format, fallback));
         let (ms, n) = baseline[0].unwrap_or((self.game_pit_prior.unwrap_or(fallback), 0));
         self.loss_basis = Some((track, ms, n));
         self.neutral_loss = [baseline[1], baseline[2]];
@@ -473,6 +536,8 @@ impl Feed {
             || b[5] != 1
             || (id == 11 && (b[29] >= slots || b[30] > 100 || b[31] > 8))
             || (id == 4 && b[29] > slots)
+            || (id == 8 && (b[29] == 0 || b[29] > slots))
+            || (id == 15 && (b[29] > 50 || b[30] >= 100))
             || (id == 12 && b[29] >= slots)
         {
             self.rejected += 1;
@@ -508,7 +573,23 @@ impl Feed {
             return;
         }
         let frame = u32_at(b, 23);
-        if frame < self.floor {
+        // FinalClassification often arrives with both frame counters zero,
+        // even after a flashback. Only admit that exception for the current
+        // driver's finished branch. Never lower the live rewind floor.
+        if id == 8 && frame == 0 {
+            let slot = usize::from(b[27]);
+            if b[27] >= slots
+                || !self.packets.get(&(2, 0)).is_some_and(|l| {
+                    let t = f32::from_bits(u32_at(b, 15));
+                    l[27] == b[27]
+                        && matches!(l[29 + slot * 57 + 45], 3..=7)
+                        && t.is_finite()
+                        && t >= f32::from_bits(u32_at(l, 15))
+                })
+            {
+                return;
+            }
+        } else if frame < self.floor {
             return;
         }
         if id == 3 {
@@ -548,8 +629,12 @@ impl Feed {
             ) {
                 return;
             }
-            if matches!(code.as_str(), "OVTK" | "COLL") && !b[33..35].contains(&b[27]) {
-                return;
+            if matches!(code.as_str(), "OVTK" | "COLL") {
+                self.evidence.event(b, slots.into());
+                if !b[33..35].contains(&b[27]) {
+                    // The DDU and radio remain scoped to player events.
+                    return;
+                }
             }
             let (driver, details) = match code.as_str() {
                 "PENA" => (b[35], &b[33..40]),
@@ -577,11 +662,37 @@ impl Feed {
             } else {
                 observed_lap
             };
+            if code == "LGOT" && lap > 1 {
+                if let Some((_, flag, _, from, _)) = self
+                    .events
+                    .iter()
+                    .find(|e| matches!(e.1.as_str(), "RDFL" | "LGOT"))
+                {
+                    if flag == "RDFL" && *from > 0 && *from <= lap {
+                        // The game can advance scored laps without on-track
+                        // packets while the race is suspended. Tag the gap at
+                        // the restart's game frame so rewind discards it correctly.
+                        let slots = if self.format == 2026 { 24 } else { 22 };
+                        for n in *from..=lap {
+                            for slot in 0..slots {
+                                self.slow_laps.entry((slot, n)).or_insert(u32_at(b, 19));
+                            }
+                        }
+                    }
+                }
+            }
             self.events
                 .push_front((frame, code, driver, lap, details.to_vec()));
             self.events.truncate(16);
         } else {
-            let key = (id, if matches!(id, 11 | 12) { b[29] } else { 0 });
+            let key = (
+                id,
+                match id {
+                    11 | 12 => b[29],
+                    15 => b[30],
+                    _ => 0,
+                },
+            );
             if let Some(prior) = self.packets.get(&key) {
                 if u32_at(prior, 23) >= frame {
                     return;
@@ -589,12 +700,21 @@ impl Feed {
                 if id == 1 && (prior[29] != b[29] || prior[42] != b[42] || prior[36] != b[36]) {
                     self.loss_basis = None;
                 }
+                if id == 1
+                    && (prior[35..37] != b[35..37] || prior[29] != b[29] || prior[44] != b[44])
+                {
+                    self.evidence = Default::default();
+                }
                 if id == 1 && Profile::from_session(prior) != Profile::from_session(b) {
+                    self.lane_watch = Default::default();
+                    self.evidence = Default::default();
                     self.loss_basis = None;
                     self.field_visits.clear();
                     self.field_inside.clear();
                     self.scenarios = None;
                     self.scenario_clock = None;
+                    self.rejoin_exposure = None;
+                    self.incomplete_exposure = None;
                     self.last_rejoin = None;
                     self.rejoin_clock = None;
                     if let Some(index) = self.pending {
@@ -610,7 +730,16 @@ impl Feed {
                 self.lap_packet_ms = ms;
             }
             self.packets.insert(key, Arc::from(b));
+            if id == 15 {
+                self.evidence.positions(b, slots.into());
+            }
+            if matches!(id, 6 | 7 | 13 | 16)
+                && self.packets.get(&(1, 0)).is_some_and(|s| s[43] == 0)
+            {
+                self.evidence.sensors(b, format == 2026);
+            }
             if id == 1 {
+                self.session_at = Some(Instant::now());
                 if self.loss_basis.is_none() && !self.legacy_pit_prior {
                     self.refresh_losses(Profile::from_session(b), b[36] as i8, pit_loss);
                 }
@@ -640,7 +769,11 @@ impl Feed {
                 }
             }
             if id == 2 {
-                if let Some(s) = self.packets.get(&(1, 0)).filter(|s| matches!(s[35], 1..=4)) {
+                if let Some(s) = self
+                    .packets
+                    .get(&(1, 0))
+                    .filter(|s| matches!(s[35], 1..=4 | 15..=17 | 19 | 20))
+                {
                     if let Some(status) = self.packets.get(&(7, 0)) {
                         self.practice.observe(
                             b,
@@ -648,6 +781,7 @@ impl Feed {
                             s,
                             self.packets.get(&(10, 0)).map(AsRef::as_ref),
                             format == 2026,
+                            self.packets.get(&(4, 0)).map(AsRef::as_ref),
                         );
                     }
                 }
@@ -664,6 +798,22 @@ impl Feed {
                 }
                 self.observe_field_pits(b);
                 self.observe_pit(b, ms, pit_loss);
+                if let Some(session) = self.packets.get(&(1, 0)) {
+                    if !matches!(session[35], 15..=17 | 19 | 20) || session[44] != 0 {
+                        self.lane_watch = Default::default();
+                    } else if session[43] == 0 {
+                        if let Some(now) = game_ms(b) {
+                            self.lane_watch.lap(
+                                &b[29..29 + usize::from(slots) * 57],
+                                now,
+                                u16_at(session, 33),
+                                b[27],
+                            );
+                        } else {
+                            self.lane_watch = Default::default();
+                        }
+                    }
+                }
                 self.observe_battle(b);
             }
             if id == 6 {
@@ -686,6 +836,21 @@ impl Feed {
             return;
         }
         let a = &l[29 + slot * 57..];
+        if s[43] == 0 {
+            if let Some(now) = game_ms(telemetry) {
+                self.lane_watch
+                    .speeds(telemetry, now, if modern { 59 } else { 60 });
+            }
+        }
+        if let Some(i) = self.pending.filter(|_| s[43] == 0) {
+            let seconds = f32::from_bits(u32_at(telemetry, 15));
+            if seconds.is_finite() && seconds >= 0.0 {
+                let speed = u16_at(telemetry, 29 + slot * if modern { 59 } else { 60 });
+                self.stops[i]
+                    .audit
+                    .speed((seconds * 1000.).round() as u64, speed);
+            }
+        }
         let metres = f32::from_bits(u32_at(a, 20));
         let length = f32::from(u16_at(s, 33));
         if a[33] == 0 || a[45] != 2 || !(0.0..length).contains(&metres) {
@@ -899,6 +1064,7 @@ impl Feed {
         // Packet 11 has validity bits but no historical flag or penalty state.
         // Remember the first affected frame so flashbacks discard only future evidence.
         let caution = safety != 0 || marshal_zones(session).iter().any(|z| z.1 >= 3);
+        self.evidence.timing(lap, rows, clock, session, caution);
         let can_start = self.field_inside.len() == slots && contiguous && safety <= 2;
         self.field_inside.resize(slots, None);
         for (slot, car) in rows.as_chunks::<57>().0.iter().enumerate() {
@@ -909,10 +1075,33 @@ impl Feed {
                 session[154] == 0 || h[0] == 1 || h[if self.format == 2026 { 42 } else { 39 }] == 1
             });
             let equipment = self.equipment(slot, lap);
+            if visible && slot != usize::from(lap[27]) && car[45] == 2 && car[33] != 0 {
+                let visit = self.field_visits.get(&slot);
+                let repaired = visit.is_some_and(|v| v.repair_observed(equipment));
+                let serving =
+                    inside && car[51] == 1 && (previous == Some(false) || visit.is_some());
+                if repaired || serving {
+                    let entry = visit.map_or(car[33], |v| v.entry_lap);
+                    self.exceptional_stops
+                        .entry((slot as u8, entry))
+                        .or_insert(u32_at(lap, 19));
+                }
+            }
             let flag = self
                 .packets
                 .get(&(7, 0))
                 .map(|p| p[29 + slot * if self.format == 2026 { 59 } else { 55 } + 28]);
+            // Slow laps also include every pit visit. Track neutralised
+            // services separately so that they cannot set a green-flag prior.
+            if car[45] == 2 && car[33] > 0 && matches!(safety, 1 | 2) && car[34] != 0 {
+                let entry = self
+                    .field_visits
+                    .get(&slot)
+                    .map_or(car[33], |visit| visit.entry_lap);
+                self.neutral_stops
+                    .entry((slot as u8, entry))
+                    .or_insert(u32_at(lap, 19));
+            }
             if car[45] == 2
                 && car[33] > 0
                 && (caution
@@ -940,10 +1129,12 @@ impl Feed {
                 self.field_visits.insert(
                     slot,
                     FieldVisit {
+                        entry_lap: car[33],
                         safety,
                         wet,
                         track,
-                        measurement: Visit::start(rows, slot, clock, u16_at(session, 33)),
+                        measurement: Visit::start(rows, slot, clock, u16_at(session, 33))
+                            .neutral(rows, safety != 0),
                         equipment,
                         service_ms: 0,
                     },
@@ -953,9 +1144,7 @@ impl Feed {
                 if visit.safety != safety
                     || visit.wet != wet
                     || visit.track != track
-                    || visit.equipment.damage.zip(equipment.damage).is_some_and(
-                        |((_, entry), (_, now))| now.iter().zip(entry).any(|(new, old)| *new < old),
-                    )
+                    || visit.repair_observed(equipment)
                 {
                     self.field_visits.remove(&slot);
                     continue;
@@ -986,7 +1175,18 @@ impl Feed {
                             loss: Some(v.measurement.loss(rows, car, clock)?.0),
                         })
                     }) {
-                        self.field_losses.push((u32_at(lap, 19), sample));
+                        let length = u16_at(session, 33);
+                        let mut completed =
+                            self.lane_watch
+                                .completed(slot, clock, sample.service, car, length);
+                        if let Some(p) = completed.as_mut() {
+                            if let (Some(path), Some(surface), 0) = (p.route, wet, safety) {
+                                p.road =
+                                    Arc::new(self.exit_timing.road(length, path.exit, surface));
+                            }
+                        }
+                        self.field_losses
+                            .push((u32_at(lap, 19), sample, slot as u8, completed));
                         self.loss_basis = None;
                     }
                 }
@@ -994,6 +1194,8 @@ impl Feed {
         }
     }
     fn observe_pit(&mut self, lap: &[u8], ms: u64, pit_loss: u32) {
+        self.rejoin_exposure = None;
+        self.incomplete_exposure = None;
         let previous_prediction = self.prediction.take();
         let player = lap[27];
         let old_player = self.player_slot.replace(player);
@@ -1019,7 +1221,7 @@ impl Feed {
             return;
         }
         let rows = &lap[29..29 + slots * 57];
-        let me = &rows[usize::from(player) * 57..][..57];
+        let me = &rows.as_chunks::<57>().0[usize::from(player)];
         if me[45] != 2 || me[32] == 0 || me[32] as usize > slots {
             self.previous_pit = None;
             self.pending = None;
@@ -1055,6 +1257,11 @@ impl Feed {
                 u16_at(&session, 33),
                 u32_at(lap, 19),
                 exiting.then_some((ms, usize::from(player))),
+                if session[153] == 0 && !marshal_zones(&session).iter().any(|z| z.1 >= 3) {
+                    self.rain_class(session[29])
+                } else {
+                    None
+                },
             );
         }
         let equipment = self.equipment(usize::from(player), lap);
@@ -1081,6 +1288,8 @@ impl Feed {
                 Equipment::default()
             };
             self.stops.push(Stop {
+                audit: crate::pit_audit::Timing::new(observed_entry.then_some(clock_ms)),
+                audit_end: None,
                 wet,
                 safety: session[153],
                 epoch: self.epoch,
@@ -1105,6 +1314,7 @@ impl Feed {
                 safety_changed: false,
                 safety_states: vec![session[153]],
                 measured_loss_ms: None,
+                lane_elapsed_ms: None,
                 transit_references: 0,
                 service_delayed: None,
                 service_safety: None,
@@ -1131,17 +1341,16 @@ impl Feed {
                 && clean
                 && comparable_laps(rows, u16_at(&session, 33))
             {
-                self.visit = Some(Visit::start(
-                    rows,
-                    usize::from(player),
-                    clock_ms,
-                    u16_at(&session, 33),
-                ));
+                self.visit = Some(
+                    Visit::start(rows, usize::from(player), clock_ms, u16_at(&session, 33))
+                        .neutral(rows, session[153] != 0),
+                );
             }
         }
         if let Some(idx) = self.pending {
             let stop = &mut self.stops[idx];
             let service_ms = u16_at(me, 49);
+            stop.audit.lap(me, clock_ms, service_ms);
             if service_ms > stop.service_ms {
                 // Keep a mixed stationary phase separate from Green, SC and VSC.
                 stop.service_safety = Some(match stop.service_safety {
@@ -1174,6 +1383,7 @@ impl Feed {
             if let Some(index) = self.pending.take() {
                 self.stops[index].actual = Some(me[32]);
                 self.stops[index].exit_ms = Some(ms);
+                self.stops[index].audit_end = Some(clock_ms);
                 self.stops[index].exit_frame = Some(u32_at(lap, 19));
                 let stop = &mut self.stops[index];
                 stop.tyre_changed = self.entry_equipment.changed_tyres(equipment);
@@ -1183,6 +1393,7 @@ impl Feed {
                     .zip(equipment.damage)
                     .filter(|(a, b)| b.0 > a.0)
                     .map(|(_, b)| b.1);
+                stop.lane_elapsed_ms = self.visit.as_ref().and_then(|v| v.lane_ms(clock_ms));
                 if let Some((loss, references)) =
                     self.visit.take().and_then(|v| v.loss(rows, me, clock_ms))
                 {
@@ -1228,13 +1439,6 @@ impl Feed {
             return;
         }
         let length = u16_at(&session, 33);
-        let Some(gaps) = forecast_gaps(rows, length, comparable_laps(rows, length)) else {
-            return;
-        };
-        let mut gap_by_position = [0; 256];
-        for (position, gap) in gaps {
-            gap_by_position[usize::from(position)] = gap;
-        }
         let loss = self.neutral_for(session[153]).map_or_else(
             || {
                 crate::forecast::pit_loss_ms(
@@ -1244,7 +1448,21 @@ impl Feed {
             },
             |v| v.0,
         );
-        let rank_for = |player_loss| {
+        let Some(gaps) = forecast_gaps(rows, length, comparable_laps(rows, length)) else {
+            if me[34] == 0
+                && (me[44] == 2 || f32::from_bits(u32_at(me, 20)) >= f32::from(length) * 5. / 6.)
+            {
+                self.incomplete_exposure =
+                    Some((u32_at(lap, 19), player, me[33], session[153], loss));
+            }
+            return;
+        };
+        let mut gap_by_position = [0; 256];
+        for (position, gap) in gaps {
+            gap_by_position[usize::from(position)] = gap;
+        }
+        let rank_for = |player_loss, collect: bool| {
+            let mut reversible = 0_u32;
             let finish = gap_by_position[usize::from(me[32])]
                 + player_loss
                 + if me[51] == 1 {
@@ -1267,16 +1485,27 @@ impl Feed {
                         .and_then(|v| v.measurement.delta(rows, *r))
                         .map(|ms| loss.saturating_sub(ms))
                         .unwrap_or_else(|| if r[44] == 2 && r[46] == 0 { loss } else { 0 });
-                    (gap_by_position[usize::from(r[32])] + remaining, r[32]) < (finish, me[32])
+                    let gap = gap_by_position[usize::from(r[32])];
+                    let ahead = (gap + remaining, r[32]) < (finish, me[32]);
+                    if collect
+                        && ahead
+                        && remaining == 0
+                        && !self.field_visits.contains_key(slot)
+                        && crate::rejoin::reversible(me, r, gap, finish, loss)
+                    {
+                        reversible |= 1 << slot;
+                    }
+                    ahead
                 })
                 .count();
-            rank as u8
+            (rank as u8, reversible)
         };
         if let Some(losses) = profile.and_then(|p| self.service_losses(session[153], p, loss)) {
-            self.scenarios = Some(losses.map(|(ms, n)| (rank_for(ms), ms, n)));
+            self.scenarios = Some(losses.map(|(ms, n)| (rank_for(ms, false).0, ms, n)));
             self.scenario_clock = Some((clock_ms, session[153], me[33]));
         }
-        let rank = rank_for(loss);
+        let (rank, mask) = rank_for(loss, true);
+        self.rejoin_exposure = Some((u32_at(lap, 19), player, me[33], session[153], loss, mask));
         self.prediction = Some(rank);
         self.last_rejoin = Some((rank, me[33]));
         self.rejoin_clock = Some((clock_ms, session[153]));
@@ -1288,6 +1517,10 @@ impl Feed {
         self.prior_events.truncate(16);
         let mut slow_laps = std::mem::take(&mut self.slow_laps);
         slow_laps.retain(|_, at| *at <= target);
+        let mut neutral_stops = std::mem::take(&mut self.neutral_stops);
+        neutral_stops.retain(|_, at| *at <= target);
+        let mut exceptional_stops = std::mem::take(&mut self.exceptional_stops);
+        exceptional_stops.retain(|_, at| *at <= target);
         let mut field_losses = std::mem::take(&mut self.field_losses);
         field_losses.retain(|s| s.0 <= target);
         let mut trace = std::mem::take(&mut self.trace);
@@ -1308,6 +1541,8 @@ impl Feed {
         self.practice = fp;
         self.field_losses = field_losses;
         self.slow_laps = slow_laps;
+        self.neutral_stops = neutral_stops;
+        self.exceptional_stops = exceptional_stops;
         self.trace = trace;
         for stop in &mut kept {
             stop.epoch = self.epoch;
@@ -1315,10 +1550,14 @@ impl Feed {
         self.stops = kept;
     }
     fn reset(&mut self, floor: u32) {
+        self.evidence = Default::default();
+        self.lane_watch = Default::default();
         self.exit_timing = Default::default();
         self.minis = Default::default();
         self.practice = Default::default();
         self.slow_laps.clear();
+        self.neutral_stops.clear();
+        self.exceptional_stops.clear();
         self.field_inside.clear();
         self.field_visits.clear();
         self.field_losses.clear();
@@ -1334,6 +1573,8 @@ impl Feed {
         self.player_slot = None;
         self.pending = None;
         self.prediction = None;
+        self.rejoin_exposure = None;
+        self.incomplete_exposure = None;
         self.last_rejoin = None;
         self.rejoin_clock = None;
         self.entry_equipment = Equipment::default();
@@ -1348,6 +1589,7 @@ impl Feed {
         self.pressed_actions.clear();
         self.floor = floor;
         self.lap_at = None;
+        self.session_at = None;
         self.epoch += 1;
     }
     fn service_times(&self, safety: u8, profile: Profile) -> Option<[(u32, usize); 2]> {
@@ -1357,6 +1599,68 @@ impl Feed {
             wing_service.unwrap_or_else(|| (normal.0.saturating_add(profile.wing_allowance()), 0));
         Some([normal, wing])
     }
+    fn lane_layout(&self, d: &Bound<'_, PyDict>, s: &[u8], profile: Profile) -> PyResult<()> {
+        if s[153] != 0 || s[29] > 5 || marshal_zones(s).iter().any(|z| z.1 >= 3) {
+            return Ok(());
+        }
+        let (lo, hi) = profile.routine_bounds();
+        let mut slots = 0_u32;
+        let mut candidates =
+            self.field_losses
+                .iter()
+                .rev()
+                .filter_map(|(_, v, slot, completed)| {
+                    let p = completed.as_ref()?;
+                    let path = p.route?;
+                    if v.condition.profile != profile
+                        || v.condition.track != s[36] as i8
+                        || v.condition.safety != 0
+                        || v.condition.wet != self.rain_class(s[29])
+                        || !(lo..=hi).contains(&u32::from(v.service))
+                        || slots & (1 << slot) != 0
+                    {
+                        return None;
+                    }
+                    slots |= 1 << slot;
+                    Some((path, &p.road))
+                });
+        let Some((latest, curve)) = candidates.next() else {
+            return Ok(());
+        };
+        if curve.len() < 2 {
+            return Ok(());
+        }
+        let mut moving = vec![latest.moving];
+        let mut coast = vec![latest.coast];
+        let mut launch = vec![latest.launch];
+        for (v, _) in candidates {
+            if (v.entry - latest.entry).abs() <= 20. && (v.exit - latest.exit).abs() <= 20. {
+                moving.push(v.moving);
+                coast.push(v.coast);
+                launch.push(v.launch);
+            }
+        }
+        if moving.len() >= 2 {
+            let (a, b) = ((moving.len() - 1) / 2, moving.len() / 2);
+            moving.sort_unstable();
+            coast.sort_unstable_by(f64::total_cmp);
+            launch.sort_unstable();
+            d.set_item(
+                "laneRoute",
+                (
+                    latest.entry,
+                    latest.exit,
+                    moving[a].midpoint(moving[b]),
+                    coast[a].midpoint(coast[b]),
+                    launch[a].midpoint(launch[b]),
+                    moving.len(),
+                    curve.as_slice(),
+                ),
+            )?;
+        }
+        Ok(())
+    }
+
     fn service_losses(&self, safety: u8, profile: Profile, base: u32) -> Option<[(u32, usize); 2]> {
         let [tyres, wing, _, _] = *self.work_loss.get(usize::from(safety))?;
         let [tyre_service, wing_service] = self.service_times(safety, profile)?;
@@ -1376,6 +1680,9 @@ impl Feed {
         d.set_item("lapBattles", self.lap_battles.each_ref().map(|b| b.result))?;
         d.set_item("gapTrends", self.trends.each_ref().map(|t| t.estimate()))?;
         d.set_item("boxNowPosition", self.prediction)?;
+        if let Some(exposure) = self.rejoin_exposure {
+            d.set_item("rejoinExposure", exposure)?;
+        }
         d.set_item("lastRejoin", self.last_rejoin)?;
         let comparison = if let Some(idx) = self.pending {
             self.stops[idx].scenarios
@@ -1442,6 +1749,15 @@ impl Feed {
                 included && !stop.safety_changed && stop.measured_loss_ms.is_some(),
             )?;
             row.set_item("measuredLossMs", stop.measured_loss_ms)?;
+            row.set_item("laneElapsedMs", stop.lane_elapsed_ms)?;
+            if let Some(exit) = stop.audit_end {
+                let timing = stop.audit.finish(exit, stop.service_ms);
+                row.set_item("auditLaneMs", timing.lane)?;
+                row.set_item("auditServiceVerified", timing.verified_service)?;
+                row.set_item("auditHoldsMs", timing.holds)?;
+                row.set_item("routineBoundsMs", stop.profile.map(|p| p.routine_bounds()))?;
+                row.set_item("delayFloorMs", crate::pit_rules::minimum_delay_ms())?;
+            }
             row.set_item("transitReferences", stop.transit_references)?;
             row.set_item(
                 "safetyStates",
@@ -1508,6 +1824,52 @@ impl Feed {
         d.set_item("format", self.format)?;
         let age = self.lap_at.map(|t| t.elapsed().as_millis() as u64);
         d.set_item("ageMs", age)?;
+        // Menus may send the player's allocation before the first Session packet.
+        // Only publish a self-addressed packet from this session in that case.
+        if !self.packets.contains_key(&(1, 0)) {
+            if let Some((_, packet)) = self.packets.iter().find(|((id, slot), p)| {
+                *id == 12 && *slot == p[27] && p[27] < if self.format == 2026 { 24 } else { 22 }
+            }) {
+                d.set_item("gridTyreSets", tyre_inventory(packet))?;
+            }
+        }
+        if let Some(s) = self.packets.get(&(1, 0)) {
+            if matches!(s[694], 27 | 79) {
+                let losses: Vec<_> = self
+                    .field_losses
+                    .iter()
+                    .filter_map(|(_, sample, ..)| {
+                        (Some(sample.condition.profile) == Profile::from_session(s)
+                            && sample.condition.safety == s[153]
+                            && sample.condition.wet == self.rain_class(s[29]))
+                        .then_some(sample.loss)
+                        .flatten()
+                    })
+                    .collect();
+                d.set_item("sessionFieldPitLossMs", losses)?;
+            }
+            if matches!(s[35], 1..=4) && s[44] == 0 {
+                d.set_item("fpSessionFrame", u32_at(s, 19))?;
+                d.set_item(
+                    "fpSessionAgeMs",
+                    self.session_at.map(|t| t.elapsed().as_millis() as u64),
+                )?;
+            }
+            // Garage menus can precede LapData and Participants by minutes.
+            if matches!(s[35], 15..=17 | 19 | 20) {
+                d.set_item("gridRaceDistance", s[32])?;
+                d.set_item("gridWeather", s[29])?;
+                if s[44] == 0 {
+                    if let Some(packet) = self.packets.get(&(12, s[27])) {
+                        d.set_item("gridTyreSets", tyre_inventory(packet))?;
+                    }
+                }
+            }
+            d.set_item(
+                "sessionIdentity",
+                (s[694], u32_at(s, 670), u32_at(s, 674), s[36] as i8, s[35]),
+            )?;
+        }
         let (Some(s), Some(l), Some(p)) = (
             self.packets.get(&(1, 0)),
             self.packets.get(&(2, 0)),
@@ -1518,7 +1880,87 @@ impl Feed {
         let modern = self.format == 2026;
         let slots = if modern { 24 } else { 22 };
         let lap_rows = &l[29..29 + slots * 57];
+        let player = usize::from(l[27]);
+        // FinalClassification is independent of the last timed position. Never
+        // replace live order or feed post-race penalties back into a forecast.
+        if let Some(result) = self.packets.get(&(8, 0)).filter(|b| {
+            b[27] == l[27] && player < slots && s[44] == 0 && matches!(s[35], 15..=17 | 19 | 20)
+        }) {
+            let start = 30 + player * 46;
+            let position = result[start];
+            let status = result[start + 5];
+            if (1..=result[29]).contains(&position) && (3..=7).contains(&status) {
+                let official = PyDict::new(py);
+                official.set_item("slot", player)?;
+                official.set_item("position", position)?;
+                official.set_item("status", status)?;
+                official.set_item("laps", result[start + 1])?;
+                official.set_item("penaltySeconds", result[start + 19])?;
+                d.set_item("finalClassification", official)?;
+            }
+        }
+        if player < slots {
+            if let Some((frame, percentages)) = self.equipment(player, l).damage {
+                let damage = PyDict::new(py);
+                for (part, percent) in PARTS.iter().zip(percentages) {
+                    damage.set_item(*part, percent)?;
+                }
+                d.set_item("damagePercent", damage)?;
+                d.set_item("damageFrame", frame)?;
+            }
+        }
         d.set_item("timingFrame", u32_at(l, 19))?;
+        let lane_clock = game_ms(l).filter(|_| matches!(s[35], 15..=17 | 19 | 20) && s[44] == 0);
+        let lane_profile = Profile::from_session(s);
+        if let Some(clock) = lane_clock {
+            d.set_item("laneClockMs", clock)?;
+            if let Some(row) = self
+                .incomplete_exposure
+                .filter(|e| e.0 == u32_at(l, 19) && usize::from(e.1) == player)
+            {
+                d.set_item("unpricedApproach", row)?;
+                d.set_item(
+                    "passageGaps",
+                    self.exit_timing.observed_gaps(player, clock, u16_at(s, 33)),
+                )?;
+            }
+            if let Some(profile) = lane_profile {
+                self.lane_layout(&d, s, profile)?;
+                let (low, high) = profile.routine_bounds();
+                d.set_item(
+                    "laneProfile",
+                    (
+                        profile.routine_midpoint(),
+                        low,
+                        high,
+                        profile.wing_allowance(),
+                    ),
+                )?;
+            }
+        }
+        self.evidence.render(&d)?;
+        if matches!(s[35], 1..=4) {
+            let clock = f32::from_bits(u32_at(l, 15));
+            d.set_item("fpClock", clock)?;
+            for (id, key) in [
+                (6, "fpTelemetryFresh"),
+                (7, "fpStatusFresh"),
+                (10, "fpDamageFresh"),
+            ] {
+                let fresh = self
+                    .packets
+                    .get(&(id, 0))
+                    .is_some_and(|p| (clock - f32::from_bits(u32_at(p, 15))).abs() <= 1.0);
+                d.set_item(key, fresh)?;
+            }
+        }
+        // SessionData fields shared by both supported formats: formula, game
+        // mode, equal performance, pit experience, AI difficulty and ruleset.
+        d.set_item(
+            "strategyRules",
+            (s[37], s[694], s[708], s[724], s[669], s[695]),
+        )?;
+        d.set_item("sessionLength", s[700])?;
         d.set_item("timingBranch", self.floor)?;
         d.set_item("rewindLimits", &self.rewind_limits)?;
         let length = u16_at(s, 33);
@@ -1606,8 +2048,57 @@ impl Feed {
             }
             row.set_item("name", String::from_utf8_lossy(&name_bytes[..end]).as_ref())?;
             row.set_item("number", h[name - 2])?;
+            let team = if modern {
+                u16_at(h, 5)
+            } else {
+                u16::from(h[3])
+            };
+            if h[name - 3] == 1 {
+                row.set_item("teamKey", "custom")?;
+            } else if team < if modern { 65535 } else { 255 } {
+                row.set_item("teamKey", team.to_string())?;
+            }
             let age_visible =
                 s[154] == 0 || h[0] == 1 || i == usize::from(l[27]) || h[name + 32] == 1;
+            if let Some(clock) = lane_clock.filter(|_| age_visible) {
+                if let Some(progress) = self.lane_watch.progress(i, clock) {
+                    row.set_item("laneProgress", progress)?;
+                    row.set_item("laneOrigin", self.lane_watch.origin(i, l[27]))?;
+                }
+                if let Some((_, damage)) = self.equipment(i, l).damage {
+                    row.set_item("wingDamage", damage[0].max(damage[1]))?;
+                }
+                let fits = |v: &Observation| {
+                    Some(v.condition.profile) == lane_profile
+                        && v.condition.track == s[36] as i8
+                        && v.condition.wet == self.rain_class(s[29])
+                        && v.condition.safety == s[153]
+                };
+                let samples: Vec<_> = if i == player {
+                    self.stops
+                        .iter()
+                        .filter_map(|own| {
+                            let v = own.observation(self.format, s[36] as i8)?;
+                            if !fits(&v) || v.condition.work != Work::Tyres || own.safety_changed {
+                                return None;
+                            }
+                            let timing = own.audit.finish(own.audit_end?, v.service);
+                            timing.verified_service.then_some((v.service, timing.holds))
+                        })
+                        .collect()
+                } else {
+                    self.field_losses
+                        .iter()
+                        .filter_map(|(_, v, slot, completed)| {
+                            (usize::from(*slot) == i && fits(v))
+                                .then_some((v.service, completed.as_ref().map(|p| p.holds)))
+                        })
+                        .collect()
+                };
+                if !samples.is_empty() {
+                    row.set_item("laneSamples", samples)?;
+                }
+            }
             let colour = name + 38;
             if h[colour - 1] > 0 {
                 row.set_item("rgb", &h[colour..colour + 3])?;
@@ -1618,8 +2109,33 @@ impl Feed {
                 .map(|(k, _)| k.1)
                 .collect();
             row.set_item("slowLaps", slow)?;
+            if !self.neutral_stops.is_empty() {
+                let stops: Vec<_> = self
+                    .neutral_stops
+                    .range((i as u8, 0)..=(i as u8, u8::MAX))
+                    .map(|(k, _)| k.1)
+                    .collect();
+                if !stops.is_empty() {
+                    row.set_item("neutralStops", stops)?;
+                }
+            }
             row.set_item("tyreDataPublic", age_visible)?;
+            if age_visible && !self.exceptional_stops.is_empty() {
+                let stops: Vec<_> = self
+                    .exceptional_stops
+                    .range((i as u8, 0)..=(i as u8, u8::MAX))
+                    .map(|(k, _)| k.1)
+                    .collect();
+                if !stops.is_empty() {
+                    row.set_item("exceptionalStops", stops)?;
+                }
+            }
             if let Some(v) = self.field_visits.get(&i) {
+                row.set_item("pitEntryLap", v.entry_lap)?;
+                row.set_item(
+                    "pitTyresChanged",
+                    v.equipment.changed_tyres(self.equipment(i, l)),
+                )?;
                 row.set_item(
                     "accruedPitLossMs",
                     v.measurement.delta(&l[29..29 + slots * 57], a),
@@ -1628,6 +2144,9 @@ impl Feed {
             if let Some(split) = minis.get(i) {
                 row.set_item("minis", split.as_slice())?;
                 row.set_item("miniLastLap", self.minis.showing_last(i))?;
+                if let Some(delta) = self.minis.launch_delta(i) {
+                    row.set_item("launchDeltaMs", delta)?;
+                }
             }
             row.set_item("position", a[32])?;
             row.set_item("lap", a[33])?;
@@ -1649,11 +2168,35 @@ impl Feed {
             let metres = f32::from_bits(u32_at(a, 20));
             row.set_item("distance", metres.is_finite().then_some(metres))?;
             if let Some(t) = self.packets.get(&(6, 0)) {
-                row.set_item("speed", u16_at(t, 29 + (if modern { 59 } else { 60 }) * i))?;
+                let off = 29 + (if modern { 59 } else { 60 }) * i;
+                row.set_item("speed", u16_at(t, off))?;
+                if i == player && matches!(s[35], 1..=4) {
+                    row.set_item(
+                        "surfaceTemps",
+                        [30, 31, 32, 33].map(|n| u16::from(t[off + n])),
+                    )?;
+                }
             }
             if let Some(t) = self.packets.get(&(7, 0)) {
                 let off = 29 + i * if modern { 59 } else { 55 };
                 if i == usize::from(l[27]) {
+                    if matches!(s[35], 15..=17 | 19 | 20) {
+                        row.set_item("completedFuel", self.practice.recent_fuel(i as u8, a[33]))?;
+                        if let Some(kg) = self.practice.finish_fuel(i as u8) {
+                            row.set_item("finishFuelKg", kg)?;
+                        }
+                        let age =
+                            (f32::from_bits(u32_at(l, 15)) - f32::from_bits(u32_at(t, 15))).abs();
+                        row.set_item("fuelStatusFresh", age < 1.)?;
+                    }
+                    let margin = f32::from_bits(u32_at(t, off + 13));
+                    let energy = f32::from_bits(u32_at(t, off + 37));
+                    if margin.is_finite() && margin.abs() < 100. {
+                        row.set_item("fuelMarginLaps", margin)?;
+                    }
+                    if energy.is_finite() && energy >= 0. {
+                        row.set_item("energyMJ", energy / 1e6)?;
+                    }
                     for (name, n) in [("fuelKg", 5), ("fuelCapacityKg", 9)] {
                         let value = f32::from_bits(u32_at(t, off + n));
                         if value.is_finite() && value > 0.0 {
@@ -1690,31 +2233,36 @@ impl Feed {
                     let wear = [0, 4, 8, 12].map(|n| f32::from_bits(u32_at(t, off + n)));
                     if wear.iter().all(|v| (0.0..=100.0).contains(v)) {
                         row.set_item("wheelWear", wear)?;
+                        let clock = |packet: &[u8]| f32::from_bits(u32_at(packet, 15));
+                        if matches!(s[35], 15..=17 | 19 | 20) && (clock(l) - clock(t)).abs() < 1.5 {
+                            if let Some(status) = self.packets.get(&(7, 0)) {
+                                let tyre =
+                                    status[29 + i * if self.format == 2026 { 59 } else { 55 } + 26];
+                                row.set_item(
+                                    "completedWear",
+                                    self.practice
+                                        .recent_wear(i as u8, a[33], a[35], tyre, s[29]),
+                                )?;
+                            }
+                        }
                     }
                 }
                 if let Some(t) = self.packets.get(&(12, i as u8)) {
-                    let sets: Vec<_> = t[30..230]
-                        .as_chunks::<10>()
-                        .0
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, set)| matches!(set[1], 7 | 8 | 16..=18) && set[2] <= 100)
-                        .map(|(index, set)| {
-                            (
-                                set[1],
-                                set[2],
-                                set[3] == 1,
-                                if set[6] > 0 {
-                                    set[5].min(set[6])
-                                } else {
-                                    set[5]
-                                },
-                                i16::from_le_bytes([set[7], set[8]]),
-                                index == usize::from(t[230]),
-                            )
-                        })
-                        .collect();
-                    row.set_item("tyreSets", sets)?;
+                    if i == player && matches!(s[35], 1..=17 | 19 | 20) {
+                        let allocation: Vec<_> = t[30..230]
+                            .as_chunks::<10>()
+                            .0
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, set)| matches!(set[1], 16..=18) && set[2] <= 100)
+                            .map(|(slot, set)| (slot, set[1], set[2], set[3] == 1, set[4]))
+                            .collect();
+                        row.set_item("weekendTyreSets", allocation)?;
+                    }
+                    row.set_item("tyreSets", tyre_inventory(t))?;
+                    if i == player && t[230] < 20 {
+                        row.set_item("fittedSetIndex", t[230])?;
+                    }
                 }
             }
             rows.push(row);
@@ -1797,7 +2345,7 @@ impl UdpReceiver {
                                     | std::io::ErrorKind::Interrupted
                             ) =>
                         {
-                            continue
+                            continue;
                         }
                         Err(e) => {
                             state.lock().unwrap().fault = Some(e.to_string());

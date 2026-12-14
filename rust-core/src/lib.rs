@@ -1,15 +1,22 @@
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+mod entry;
+mod exit_order;
 mod exit_timing;
 mod forecast;
 mod live;
 mod mini_timing;
 mod pace;
+mod pit_audit;
 mod pit_calibration;
 mod pit_loss;
+mod pit_progress;
 mod pit_rules;
 mod practice;
+mod race_ops;
 mod recording;
+mod rejoin;
+mod strategy_evidence;
 mod track_pits;
 
 /// Return the format, packet ID, session UID and overall frame ID from the common EA header.
@@ -98,11 +105,26 @@ mod tests {
 fn f125_core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("__version__", env!("CARGO_PKG_VERSION"))?;
     module.add_function(wrap_pyfunction!(forecast::reference_pace, module)?)?;
+    module.add_function(wrap_pyfunction!(forecast::tyre_model, module)?)?;
     module.add_class::<live::UdpReceiver>()?;
     module.add_class::<recording::Replay>()?;
+    module.add_function(wrap_pyfunction!(recording::decode_recording_chunk, module)?)?;
     module.add_function(wrap_pyfunction!(forecast::race_forecast, module)?)?;
+    module.add_function(wrap_pyfunction!(forecast::attack::compare_attack, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        forecast::attack::expectation::score_rank_options,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(race_ops::race_operations, module)?)?;
     module.add_function(wrap_pyfunction!(read_header, module)?)?;
     module.add_function(wrap_pyfunction!(timing_order, module)?)?;
+    module.add_function(wrap_pyfunction!(rejoin::rejoin_projection, module)?)?;
+    module.add_function(wrap_pyfunction!(exit_order::exit_projection, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        exit_order::delay::exit_delay_risk,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(entry::rival_entry_probabilities, module)?)?;
     module.add_function(wrap_pyfunction!(closing_pace, module)?)?;
     module.add_function(wrap_pyfunction!(battle_projection, module)?)?;
     Ok(())

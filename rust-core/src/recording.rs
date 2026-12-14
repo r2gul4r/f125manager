@@ -20,9 +20,52 @@ use std::{
 
 const MAGIC: &[u8; 8] = b"F125RAW1";
 const MAX_CHUNK: usize = 512 * 1024;
+
+// The offline verifier uses a separate packet reader. Let it decode a single
+// published block in the application's Python 3.11 environment as well.
+fn audit_chunk(frame: &[u8]) -> io::Result<Vec<u8>> {
+    let limit = MAX_CHUNK + 65535 + 32;
+    if frame.len() > 2 * limit
+        || zstd::zstd_safe::find_frame_compressed_size(frame) != Ok(frame.len())
+    {
+        return Err(invalid("Expected one complete recording block"));
+    }
+    let bytes = zstd::bulk::decompress(frame, limit)?;
+    if !bytes.starts_with(MAGIC) {
+        return Err(invalid("Invalid recording block header"));
+    }
+    Ok(bytes)
+}
+
+#[pyfunction]
+pub(crate) fn decode_recording_chunk<'py>(
+    py: Python<'py>,
+    frame: &[u8],
+) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
+    Ok(pyo3::types::PyBytes::new(py, &audit_chunk(frame)?))
+}
+
+#[test]
+fn audit_reader_rejects_truncated_joined_oversized_or_non_recording_frames() {
+    let block = zstd::bulk::compress(MAGIC, 1).unwrap();
+    assert_eq!(audit_chunk(&block).unwrap(), MAGIC);
+    assert!(audit_chunk(&block[1..]).is_err());
+    assert!(audit_chunk(&block[..block.len() - 1]).is_err());
+    assert!(audit_chunk(&[block.as_slice(), &block].concat()).is_err());
+    assert!(audit_chunk(&zstd::bulk::compress(b"not a recording", 1).unwrap()).is_err());
+    let mut large = MAGIC.to_vec();
+    large.resize(MAX_CHUNK + 65535 + 33, 0);
+    assert!(audit_chunk(&zstd::bulk::compress(&large, 1).unwrap()).is_err());
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Stop {
+    // Reconstructed from packets, never imported from a completed manifest.
+    #[serde(skip)]
+    pub audit: crate::pit_audit::Timing,
+    #[serde(skip)]
+    pub audit_end: Option<u64>,
     #[serde(default)]
     pub profile: Option<Profile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,6 +92,8 @@ pub(crate) struct Stop {
     pub scenarios: Option<Scenarios>,
     #[serde(default)]
     pub measured_loss_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane_elapsed_ms: Option<u64>,
     #[serde(default)]
     pub transit_references: u8,
     #[serde(default)]
@@ -120,6 +165,8 @@ struct Manifest {
     #[serde(default)]
     profile: Option<Profile>,
     session_type: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    season_link: Option<u32>,
     pit_loss_ms: u32,
     #[serde(default)]
     observation_seeds: Vec<Observation>,
@@ -231,6 +278,7 @@ impl Session {
                 track: None,
                 profile: None,
                 session_type: None,
+                season_link: None,
                 pit_loss_ms: loss,
                 observation_seeds: vec![],
                 field_observations: vec![],
@@ -253,6 +301,7 @@ impl Session {
         self.feed.ingest(b, ms, self.m.pit_loss_ms);
         if b[6] == 1 && b[5] == 1 && b.len() == if self.m.format == 2026 { 926 } else { 753 } {
             let track = b[36] as i8;
+            self.m.season_link = Some(u32::from_le_bytes(b[670..674].try_into().unwrap()));
             let profile = Profile::from_session(b);
             if self.m.track != Some(track) || self.m.profile != profile {
                 self.m.profile = profile;
@@ -484,6 +533,7 @@ pub struct Replay {
     last_ms: u64,
     checkpoints: Vec<ReplayCheckpoint>,
     interactive: bool,
+    validation: bool,
 }
 #[pymethods]
 impl Replay {
@@ -503,7 +553,31 @@ impl Replay {
             last_ms: 0,
             checkpoints: Vec::new(),
             interactive: false,
+            validation: false,
         })
+    }
+    /// No final manifest stop, result or undated/self prior enters a blind replay.
+    #[staticmethod]
+    fn for_validation(dir: PathBuf) -> io::Result<Self> {
+        let mut replay = Self::new(dir)?;
+        let m = &mut replay.m;
+        let uid = m
+            .uid
+            .parse::<u64>()
+            .map_err(|_| invalid("Invalid session UID"))?;
+        m.observation_seeds.retain(|s| {
+            s.origin
+                .is_some_and(|(other, end)| other != uid && end > 0 && end < m.started_ms)
+        });
+        m.stops.clear();
+        m.field_observations.clear();
+        replay.feed = replay_feed(m);
+        replay.validation = true;
+        Ok(replay)
+    }
+    #[getter]
+    fn prior_count(&self) -> usize {
+        self.m.observation_seeds.len()
     }
     #[getter]
     fn duration_ms(&self) -> u64 {
@@ -553,9 +627,22 @@ impl Replay {
         self.interactive = true;
         py.allow_threads(|| self.read_until(ms))?;
         let d = self.feed.render(py)?;
+        d.set_item("recordingStartedMs", self.m.started_ms)?;
         // The reducer freezes this rank on entry from its preceding on-track
         // samples. Keep these physical visits independent of the historical index.
         d.set_item("replayedVisits", d.get_item("pitComparisons")?.unwrap())?;
+        if self.validation {
+            // Preserve the lap and exit observed so far, but do not pretend that a
+            // fresh estimate was the estimate issued by the historical app.
+            let visits: Vec<_> = self
+                .feed
+                .stops
+                .iter()
+                .map(|s| (s.lap, None::<u8>, s.actual, s.entry_ms, s.exit_ms))
+                .collect();
+            d.set_item("pitComparisons", visits)?;
+            return Ok(d);
+        }
         // Publish only outcomes known by this instant on this branch, using
         // the prediction frozen by the recording version of the model.
         let stops: Vec<_> = self

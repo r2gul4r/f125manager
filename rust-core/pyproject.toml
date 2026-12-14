@@ -4,6 +4,6 @@ build-backend = "maturin"
 
 [project]
 name = "f125-core"
-version = "0.2.40"
+version = "0.2.75"
 requires-python = ">=3.11"
 

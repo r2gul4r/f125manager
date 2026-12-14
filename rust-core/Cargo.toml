@@ -1,6 +1,6 @@
 [package]
 name = "f125-core"
-version = "0.2.40"
+version = "0.2.75"
 edition = "2021"
 
 [lib]
