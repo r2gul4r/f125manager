@@ -3,3 +3,4 @@ httpx==0.28.1
 ruff==0.17.4
 mypy==2.4.1
 playwright==1.65.1
+openai-codex==0.167.2

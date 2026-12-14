@@ -11,8 +11,10 @@ from fastapi import WebSocketDisconnect
 
 import f125_core
 from demo_strategy import Plan
-from gp_advisor import AdvisorView
 from live_timing import SESSION, PlanDisplay, live_frame, pit_comparisons
+from practice_programmes import season_key
+from race_strategy import AdvisorView
+from strategy_calls import accepted
 
 
 def analysis_view(data):
@@ -56,7 +58,17 @@ def catalog_stops(directory, data):
     return [{**{k:v for k,v in by_entry.get(row["entryMs"], {}).items() if k not in ("scenarios","profile")}, **row} for row in details]
 
 
-def catalog(root: Path):
+@lru_cache(maxsize=512)
+def archived_season(directory, chunks):
+    reader = f125_core.Replay(directory)
+    for end in range(0, reader.duration_ms + 30_000, 30_000):
+        raw = reader.advance(min(end, reader.duration_ms))
+        if raw.get("sessionIdentity") or raw.get("strategyRules"):
+            return season_key(raw)
+    return None
+
+
+def catalog(root: Path, save_names=None):
     records = []
     for file in root.glob("*/manifest.json"):
         if not re.fullmatch(r"\d+-[0-9a-f]{16}", file.parent.name):
@@ -79,6 +91,19 @@ def catalog(root: Path):
                 except (KeyError,ValueError,OSError):
                     pass
             kind = data["sessionType"]
+            if save_names is not None:
+                mode = (data.get("profile") or {}).get("mode")
+                season = None
+                if mode in (27, 79) and data.get("seasonLink"):
+                    season = f"{data['format']}/{mode}/{data['seasonLink']}"
+                elif mode in (None, 27, 79) and data.get("chunks"):
+                    try:
+                        season = archived_season(file.parent, data["chunks"])
+                    except (OSError, ValueError):
+                        season = None
+                if season:
+                    data["careerSeason"] = season
+                    data["careerSave"] = save_names.get(season)
             records.append(
                 {
                     **data,
@@ -166,14 +191,14 @@ async def playback(socket, root, recording, subscribers, wheel,service):
                 plan, selected_label, notice = None, None, ""
             identity = branch
             await advisor.prepare(raw,root,started)
-            frame = advisor.render(raw, pit_ms=reader.pit_loss_ms, stamp=started+ms)
+            frame = advisor.render(raw, pit_ms=reader.pit_loss_ms, replay_plan=plan, replay_label=selected_label)
             if seeking and frame and frame["isRace"] and frame["mode"] == "race" and not frame["forecast"]:
                 displayed = await asyncio.to_thread(restore_plan_preview, reader, ms, branch)
             seeking = False
-            displayed.update(frame, raw)
             if frame:
                 frame.update(source="Replay",token=f'replay/{recording}/{frame["session"]}/{frame["lap"]}/{advisor.version}',
                              selectedPlan=selected_label,notice=notice,plan=plan.wire() if plan else {"start":frame["cars"][frame["player"]]["tyre"] if frame["player"]>=0 else None,"stops":[]})
+            displayed.update(frame, raw)
             keys = [queue.get_nowait() for _ in range(queue.qsize())]
             if frame:
                 frame["wheel"] = {
@@ -197,18 +222,13 @@ async def playback(socket, root, recording, subscribers, wheel,service):
                 cmd = await asyncio.wait_for(socket.receive_json(), timeout=0.1)
             except TimeoutError:
                 continue
-            if isinstance(cmd, dict) and cmd.get("type") in ("askCodex","applyCodex"):
-                try:
-                    plan = advisor.command(cmd,raw,frame,plan,started+ms)
-                    notice = advisor.message
-                except ValueError as exc:
-                    notice = str(exc)
             if isinstance(cmd, dict) and cmd.get("type") == "confirm" and frame and frame["canPlan"] and cmd.get("token")==frame["token"]:
                 try:
                     choice = next((p for p in (frame.get("forecast") or {}).get("plans",()) if p["id"]==cmd.get("planId")),None)
-                    if not choice or choice.get("codexExpired") or choice["stops"]!=cmd.get("stops"):
+                    if not choice or choice["stops"]!=cmd.get("stops"):
                         raise ValueError("현재 재생 시점의 플랜을 다시 선택해")
                     plan = (plan or Plan(frame["plan"]["start"],())).confirm(cmd,frame["lap"],frame["totalLaps"],True,not choice["stops"])
+                    plan = accepted(plan, frame)
                     selected_label = choice["id"]
                     notice = ""
                 except (TypeError,ValueError) as exc:

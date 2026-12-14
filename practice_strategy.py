@@ -6,7 +6,7 @@ from functools import lru_cache
 from statistics import median
 
 import f125_core
-from live_timing import COMPOUNDS, surface_for
+from live_timing import COMPOUNDS, surface_for, two_dry_required, weather_laps
 
 
 @lru_cache(maxsize=32)
@@ -19,7 +19,7 @@ def _read_session(directory, duration, packets):
     return identity, raw.get("practiceLaps", ())
 
 
-def archived_laps(root, raw, cutoff):
+def archived_laps(root, raw, cutoff, sessions=None):
     identity = tuple(
         raw.get(k) for k in ("format", "track", "seasonLink", "weekendLink")
     )
@@ -31,6 +31,7 @@ def archived_laps(root, raw, cutoff):
             data = json.loads(path.read_bytes())
             if (
                 data["sessionType"] not in range(1, 5)
+                or (sessions is not None and str(data["uid"]) not in sessions)
                 or data["track"] != raw["track"]
                 or data["format"] != raw["format"]
                 or data["startedMs"] + data["durationMs"] > cutoff
@@ -121,13 +122,20 @@ def profile(rows, surface):
 
 
 @lru_cache(maxsize=64)
-def schedules(total, inventory, metrics, surfaces, pit_ms, two_dry):
+def schedules(total, inventory, metrics, surfaces, pit_ms, two_dry, min_stints=1, fitted_first=None, price_sets=False, required=()):
     """Cheapest feasible schedule for each starting compound. Each set is consumed once."""
     stock = defaultdict(list)
     for tyre, life, delta in inventory:
         stock[tyre].append((life, delta))
     for sets in stock.values():
-        sets.sort(reverse=True)
+        if price_sets:
+            sets.sort(key=lambda s: (-s[0], s[1]))
+        else:
+            sets.sort(reverse=True)
+    if fitted_first:
+        tyre, life, delta = fitted_first
+        stock[tyre].remove((life, delta))
+        stock[tyre].insert(0, (life, delta))
     kinds = tuple(sorted(stock))
     rates = {t: (pace, slope) for t, pace, slope in metrics}
 
@@ -137,7 +145,10 @@ def schedules(total, inventory, metrics, surfaces, pit_ms, two_dry):
     @lru_cache(None)
     def best(at, used, first):
         if at == total:
-            if two_dry and sum(v > 0 for v in used) < 2:
+            used_tyres={tyre for tyre,count in zip(kinds,used) if count}
+            if any(not used_tyres.intersection(group) for group in required):
+                return None
+            if sum(used) < min_stints or (two_dry and sum(v > 0 for v in used) < 2):
                 return None
             return 0, ()
         if sum(used) >= 4:
@@ -146,26 +157,22 @@ def schedules(total, inventory, metrics, surfaces, pit_ms, two_dry):
         for i, t in enumerate(kinds):
             if first and t != first or used[i] >= len(stock[t]):
                 continue
-            life, _ = stock[t][used[i]]
+            life, offset = stock[t][used[i]]
             new = list(used)
             new[i] += 1
             pace, slope = rates[t]
             for length in range(1, min(life, total - at) + 1):
                 if not suitable(t, surfaces[at + length - 1]):
                     break
-                if (
-                    at + length == total - 1
-                ):  # Dashboard stop laps are strictly before the finish lap.
-                    continue
                 rest = best(at + length, tuple(new), "")
                 if rest:
                     cost = (
-                        length * pace
+                        length * (pace + (offset if price_sets else 0))
                         + slope * length * (length - 1) // 2
                         + (pit_ms if at else 0)
                         + rest[0]
                     )
-                    candidate = cost, ((at + 1, t), *rest[1])
+                    candidate = cost, ((at, t), *rest[1])
                     if winner is None or candidate < winner:
                         winner = candidate
         return winner
@@ -212,14 +219,15 @@ def grid_setup(raw, frame, evidence, by_surface=None):
         )
     if not inventory or not evidence["tyres"]:
         return data
-    base = median(v["paceMs"] for v in evidence["tyres"].values())
+    paces = [v["paceMs"] for v in evidence["tyres"].values() if v.get("paceMs")]
+    if not paces:
+        return data
+    base = median(paces)
     surfaces = [surface] * total
-    for minutes, weather, _ in sorted(raw.get("weatherOutlook", ())):
-        if minutes > 0 and weather in range(6):
-            at = max(1, round(minutes * 60000 / base))
-            surfaces[at:] = [surface_for(weather)] * max(0, total - at)
+    for at, wet in weather_laps(raw.get("weatherOutlook", ()), 1, 0, base, total).items():
+        surfaces[at-1:] = [wet] * (total - at + 1)
     # A short sprint can use a single dry compound.
-    two_dry = raw["sessionType"] in (15, 16, 17) and total > 5 and not any(surfaces)
+    two_dry = not any(surfaces) and two_dry_required({**raw, "totalLaps": total})
     data["plans"] = schedules(
         total,
         tuple(inventory),

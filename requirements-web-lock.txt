@@ -9,13 +9,12 @@ cffi==2.1.1; sys_platform == "win32"
 pycparser==3.12; sys_platform == "win32"
 opencv-python-headless==4.12.0.88
 numpy==2.2.6
+py3langid==0.4.0
 Pillow==11.3.0
 annotated-types==0.8.0
 anyio==4.16.0
 click==8.5.1
 fastapi==0.162.5
-openai-codex==0.167.2
-openai-codex-cli-bin==0.167.2
 packaging==26.3
 h11==0.16.0
 httptools==0.9.0

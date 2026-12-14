@@ -1,5 +1,5 @@
 """Per-browser plan for the 27-lap demo. Only a confirmed edit changes it."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from race import TYRES
 
@@ -26,11 +26,12 @@ def demo_conditions(offset: int) -> dict[str, str]:
 class Plan:
     start: str = "M"
     stops: tuple[tuple[int, str], ...] = ((21, "H"),)
+    evidence: dict | None = field(default=None, compare=False, repr=False)
 
     def wire(self):
         return {"start": self.start, "stops": [{"lap": lap, "tyre": tyre} for lap, tyre in self.stops]}
 
-    def confirm(self, data, lap, total_laps=27, replace_future=False, allow_no_stop=False):
+    def confirm(self, data, lap, total_laps=27, replace_future=False, allow_no_stop=False, allow_final_lap=False):
         start = data.get("start")
         stops = data.get("stops")
         if not isinstance(start, str) or start not in TYRES or not isinstance(stops, list):
@@ -41,11 +42,12 @@ class Plan:
             raise ValueError("교체 횟수 확인")
         parsed = []
         lower = max(1, lap)
+        last_stop_lap = total_laps if allow_final_lap else total_laps - 1
         for stop in stops:
             if not isinstance(stop, dict):
                 raise TypeError("잘못된 교체")
             at, tyre = stop.get("lap"), stop.get("tyre")
-            if type(at) is not int or not lower <= at < total_laps or not isinstance(tyre, str) or tyre not in TYRES:
+            if type(at) is not int or not lower <= at <= last_stop_lap or not isinstance(tyre, str) or tyre not in TYRES:
                 raise ValueError("교체 랩·타이어 확인")
             parsed.append((at, tyre))
             lower = at + 1

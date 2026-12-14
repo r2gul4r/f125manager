@@ -6,12 +6,14 @@ from ctypes import wintypes
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from time import monotonic
 
 import cv2
 import numpy as np
 from PIL import ImageGrab
 
 from live_timing import COMPOUNDS
+from strategy_calls import service_pending
 
 
 @dataclass(frozen=True)
@@ -26,27 +28,24 @@ def label_mask():
     return cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE)
 
 
-def ring_compound(rgb):
-    if rgb.shape != (48, 48, 3):
-        return None
-    h, s, v = cv2.split(cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV))
+def ring_compound(row):
+    # The icon moves a few pixels relative to the label across HUD layouts.
+    # Find its dark centre and coloured rim at the same position.
+    h, s, v = cv2.split(cv2.cvtColor(row[:, 580:651], cv2.COLOR_RGB2HSV))
     y, x = np.ogrid[-24:24, -24:24]
     radius = x * x + y * y
     ring = (radius >= 18**2) & (radius <= 23**2)
-    if np.mean(v[(radius >= 11**2) & (radius <= 16**2)] < 100) < 0.4:
-        return None
+    def coverage(mask, region):
+        return cv2.matchTemplate(mask.astype(np.float32), region.astype(np.float32), cv2.TM_CCORR) / region.sum()
+
+    dark_core = coverage(v < 100, (radius >= 11**2) & (radius <= 16**2)) >= 0.4
     coloured = (s > 90) & (v > 85)
-    for tyre, hue in [
-        ("S", (h < 10) | (h > 168)),
-        ("M", (h >= 14) & (h < 37)),
-        ("I", (h >= 37) & (h < 90)),
-        ("W", (h >= 91) & (h < 134)),
-    ]:
-        if np.mean((coloured & hue)[ring]) > 0.40:
-            return tyre
-    if np.mean(((s < 55) & (v > 140))[ring]) > 0.40:
-        return "H"
-    return None
+    rims = {"S": coloured & ((h < 10) | (h > 168)), "M": coloured & (h >= 14) & (h < 37),
+            "I": coloured & (h >= 37) & (h < 90), "W": coloured & (h >= 91) & (h < 134),
+            "H": (s < 55) & (v > 140)}
+    scores = {tyre: np.max(np.where(dark_core, coverage(mask, ring), 0)) for tyre, mask in rims.items()}
+    best = max(scores, key=scores.__getitem__)
+    return best if scores[best] > 0.55 else None
 
 
 def read_pit_panel(rgb):
@@ -67,7 +66,7 @@ def read_pit_panel(rgb):
             ink = np.uint8(grey < 110 if down == 0 else grey > 170) * 255
             score = cv2.matchTemplate(ink, label_mask(), cv2.TM_CCOEFF_NORMED)
             if score.max() >= 0.65:
-                return TyreRow(down, ring_compound(row[5:53, 589:637]))
+                return TyreRow(down, ring_compound(row))
     return None
 
 
@@ -123,6 +122,9 @@ class GameWindow:
             raise ValueError("게임 창 포커스가 바뀌어 입력 중단")
 
     def read(self):
+        return read_pit_panel(np.asarray(self.capture().convert("RGB")))
+
+    def capture(self):
         self.check()
         # PIL captures physical screen pixels. Match them on mixed-DPI monitors.
         self.user.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
@@ -137,7 +139,7 @@ class GameWindow:
                 bbox=(rect.left, rect.top, rect.right, rect.bottom), all_screens=True
             )
             self.check()
-            return read_pit_panel(np.asarray(image.convert("RGB")))
+            return image
         finally:
             if old:
                 self.user.SetThreadDpiAwarenessContext(ctypes.c_void_p(old))
@@ -230,15 +232,18 @@ async def set_next_tyre(target, valid, window_factory=GameWindow):
             await asyncio.sleep(0.12)
         raise ValueError("다음 타이어 판독 실패 · 피트 MFD에서 확인해")
 
-    row = await settled(lambda r: r is None or r.tyre in compounds)
+    def readable(row):
+        return row is not None and (row.down > 0 or row.tyre in compounds)
+
+    row = await settled(lambda r: r is None or readable(r))
     if row is None:
         await press("panel")
-        row = await settled(lambda r: r and r.tyre in compounds)
+        row = await settled(readable)
     while row.tyre != target:
         before = row
         if before.down:
             await press("down")
-            row = await settled(lambda r, down=before.down - 1: r and r.down == down and r.tyre in compounds)
+            row = await settled(lambda r, down=before.down - 1: readable(r) and r.down == down)
             continue
         start, end = compounds.index(before.tyre), compounds.index(target)
         step = 1 if start < end else -1
@@ -252,16 +257,30 @@ async def set_next_tyre(target, valid, window_factory=GameWindow):
 
 
 class RacePitSync:
-    def __init__(self, snapshot, send=set_next_tyre):
+    def __init__(self, snapshot, send=set_next_tyre, enabled=None):
         self.snapshot = snapshot
         self.send = send
+        self.enabled = enabled
         self.session = None
         self.stops = []
         self.completed = 0
         self.task = None
         self.revision = 0
         self.pending = None
+        self.failed = False
         self.message = ""
+        self.plan_revision = 0
+        self.attempts = 0
+        self.retry_after = 0.0
+        self.phase = "idle"
+        self.automatic = False
+        self.fitted = None
+
+    def status(self, raw):
+        if (raw.get("uid"), raw.get("epoch")) != self.session or raw.get("handoff"):
+            return None
+        return {"revision": self.plan_revision, "phase": self.phase, "attempts": self.attempts,
+                "target": self.stops[0][1] if self.stops else None, "fitted": self.fitted}
 
     @staticmethod
     def player(raw):
@@ -273,6 +292,7 @@ class RacePitSync:
         if (
             raw.get("handoff")
             or raw.get("spectating")
+            or raw.get("safety")==3
             or raw.get("paused")
             or raw.get("error")
             or raw.get("ageMs") is None
@@ -281,71 +301,153 @@ class RacePitSync:
         ):
             return None
         car = self.player(raw)
-        return car if car and car["result"] == 2 and not car["pit"] else None
+        return (car if car and car["result"] == 2 and not car["pit"] and car.get("driverStatus") != 2
+                and car.get("flag") != 4 else None)
 
     def submit(self, raw, frame, plan):
         if raw.get("handoff") or not frame["isRace"]:
             return
+        self.plan_revision = frame.get("planRevision", 0)
+        self.automatic = bool(frame.get("automaticStrategy"))
+        future = [stop for stop in plan.stops if stop[0] >= frame["lap"]]
+        if self.automatic and frame.get("rainWatch") and future and future[0][1] in ("I", "W"):
+            # Invalidate any outstanding dry request. The wet target will
+            # be reconciled once the crossover is actionable.
+            future = []
+        session = raw.get("uid"), raw.get("epoch")
+        car = self.live_car(raw)
+        # The MFD selects the compound, not a lap. A revised ETA with the
+        # same target does not require a second menu operation.
+        if (self.automatic and self.phase != "deferred" and self.session == session and car and self.stops and future
+                and self.completed == car["pitStops"] and self.stops[0][1] == future[0][1]):
+            self.stops = future
+            if self.phase == "pending":
+                self.message = f"L{future[0][0]} {future[0][1]} · 게임 창에서 다음 타이어 설정 대기"
+            return
         self.revision += 1
         self.pending = None
-        self.session = raw.get("uid"), raw.get("epoch")
-        self.stops = [stop for stop in plan.stops if stop[0] >= frame["lap"]]
+        self.failed = False
+        self.attempts = 0
+        if self.session != session:
+            self.fitted = None
+        self.session = session
+        self.stops = future
         car = self.live_car(raw)
-        if not car or frame["mode"] != "race":
+        if not self.stops:
+            self.message = ""
+            self.phase = "idle"
+        elif not car or frame["mode"] != "race":
             self.stops.clear()
+            self.phase = "deferred"
             self.message = "게임 입력 대기 · 주행 중 플랜을 다시 확정해"
-        elif self.stops:
+        else:
             self.completed = car["pitStops"]
             self.start()
-        else:
-            self.message = ""
 
     def start(self):
+        self.attempts += 1
+        self.phase = "pending"
         lap, tyre = self.stops[0]
         self.message = f"L{lap} {tyre} · 게임 창에서 다음 타이어 설정 대기"
         self.pending = (self.revision, lap, tyre)
+        self.failed = False
         if self.task is None or self.task.done():
             self.task = asyncio.create_task(self.dispatch())
 
     async def dispatch(self):
         while self.pending is not None:
-            revision, lap, tyre = self.pending
+            revision, _, tyre = self.pending
             self.pending = None
-            def valid(expected=revision, stop_lap=lap):
+            def valid(expected=revision):
+                if self.enabled is not None and not self.enabled():
+                    return False
                 car = self.live_car(self.snapshot())
-                return expected == self.revision and car and car["pitStops"] == self.completed and car["lap"] <= stop_lap
+                return bool(expected == self.revision and car and self.stops
+                            and car["pitStops"] == self.completed and car["lap"] <= self.stops[0][0])
 
             try:
                 await self.send(tyre, valid)
+                if not valid():
+                    raise ValueError("실시간 레이스 상태 변경")
                 message = f"게임 MFD 확인 · 다음 타이어 {tyre}"
+                failed = False
             except (ValueError, OSError, cv2.error) as exc:
                 message = f"게임 MFD 미확인 · 목표 {tyre} · {exc}"
+                failed = True
             if revision == self.revision:
                 self.message = message
+                self.failed = failed
+                self.phase = "failed" if failed else "confirmed"
+                self.retry_after = monotonic() + 2.0 if failed else 0.0
             elif self.pending:
                 # A superseded key may only become visible after key-up and menu animation.
                 await asyncio.sleep(0.25)
+
+    def cancel(self):
+        self.phase = "idle"
+        self.revision += 1
+        self.pending = None
+        self.stops.clear()
+        if self.task and not self.task.done():
+            self.task.cancel()
+
+    def ensure_next_tyre(self, raw, frame, plan):
+        future = [stop for stop in plan.stops if stop[0] >= frame["lap"]]
+        new_session = self.session != (raw.get("uid"), raw.get("epoch"))
+        if (not future or raw.get("handoff") or frame.get("pendingPitReview") or frame.get("awaitingStint")
+                or (frame.get("automaticStrategy") and frame.get("rainWatch"))):
+            return
+        if frame.get("automaticStrategy"):
+            accepted = frame.get("acceptedStops")
+            if (frame.get("pitApproach") or {}).get("late") or (
+                accepted is not None and (not accepted or accepted[0]["lap"] < frame["lap"]
+                    or future[0] != (accepted[0]["lap"], accepted[0]["tyre"]))
+            ):
+                return
+        if new_session or future != self.stops or self.phase == "deferred":
+            self.submit(raw, frame, plan)
+        elif self.failed and not frame.get("automaticStrategy") and self.live_car(raw):
+            # A deliberate driver command can retry immediately.
+            self.submit(raw, frame, plan)
+        elif (self.failed and self.live_car(raw) and self.attempts < 2
+              and monotonic() >= self.retry_after and frame.get("mode") == "race"
+              and (self.enabled is None or self.enabled())):
+            # One bounded retry. set_next_tyre re-reads the selected row first.
+            self.start()
 
     def observe(self, raw):
         if (raw.get("uid"), raw.get("epoch")) != self.session or raw.get("handoff"):
             return ""
         car = self.live_car(raw)
         if car and self.stops and car["pitStops"] > self.completed:
+            if self.automatic and service_pending(car, max(0, len(car.get("stints") or ()) - 1)):
+                # Do not report the old set as confirmed on the out-lap.
+                return ""
             self.revision += 1
             self.pending = None
             count = car["pitStops"] - self.completed
             self.completed = car["pitStops"]
             _, expected = self.stops.pop(0)
             actual = COMPOUNDS.get(car.get("compound"))
+            self.fitted = actual
+            self.failed = False
+            self.attempts = 0
             if count != 1 or not actual:
+                self.phase = "unknown"
                 self.stops.clear()
                 self.message = "정차 기록 변경 · 다음 플랜 확인 필요"
             elif actual != expected:
+                self.phase = "different"
                 self.stops.clear()
                 self.message = "실제 장착 타이어가 달라 · 다음 플랜 확인 필요"
             elif self.stops and self.stops[0][0] >= car["lap"]:
-                self.start()
+                if self.automatic:
+                    self.phase = "deferred"
+                    self.message = f"실제 장착 확인 · {expected}"
+                else:
+                    self.start()
             else:
+                self.phase = "fitted"
                 self.stops.clear()
                 self.message = f"실제 장착 확인 · {expected}"
         return self.message

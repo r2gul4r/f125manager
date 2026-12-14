@@ -291,6 +291,15 @@ class PracticeSaves:
         if not self.path.is_file():
             return result
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+            # The first writer creates the file before finishing the schema.
+            # A reopened observer still needs to read completed sessions.
+            if not self.schema_ready:
+                count = db.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+                    "AND name IN ('observations', 'sessions')"
+                ).fetchone()[0]
+                if count != 2:
+                    return result
             for uid, laps in db.execute(
                 "SELECT uid,laps FROM sessions ORDER BY updated_ns DESC"
             ):
