@@ -44,12 +44,16 @@ def inspect(path, listed):
             plans = forecast["plans"]
             assert [p["id"] for p in plans] == ["A", "B", "C"]
             position = cars[frame["player"]]["position"]
-            assert forecast["recommended"] == min(plans, key=lambda p: (
+            late = forecast.get("lateStint")
+            expected_stops = [{"lap":frame["lap"],"tyre":late["tyre"]}] if late and late["action"] == "box" else []
+            eligible = [p for p in plans if not late or p["stops"]==expected_stops]
+            assert forecast["recommended"] == min(eligible, key=lambda p: (
                 any(issue[3] in {"stock","weather"} for issue in p["tyreIssues"]),
-                -sum(r < position for r in p["scenarioRanks"]), sum(p["scenarioRanks"]),
-                max(p["scenarioRanks"]), p["lifeShortfall"], p["remainingMs"]))["id"]
-            assert all(frame["lap"] <= p["stop"]["lap"] < frame["totalLaps"] and
-                       p["remainingMs"] > 0 and 1 <= p["finish"][0] <= p["finish"][1] <= 22 for p in plans)
+                -p["scenarioRanks"].count(1), sum(p["scenarioRanks"]), max(p["scenarioRanks"]),
+                -sum(r < position for r in p["scenarioRanks"]), p["lifeShortfall"],
+                p["traffic"], len(p["stops"]), p["remainingMs"]))["id"]
+            assert all(all(frame["lap"] <= s["lap"] < frame["totalLaps"] for s in p["stops"]) and
+                       p["remainingMs"] > 0 and 1 <= p["finish"][0] <= p["finish"][1] <= len(cars) for p in plans)
             counts["abc"] += 1
         for side, pace in frame["lapAnalysis"].items():
             if not pace or not pace["sampleLaps"]:

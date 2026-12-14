@@ -10,7 +10,7 @@ from time import monotonic, sleep
 from fastapi.testclient import TestClient
 from test_live_udp import packets
 
-from practice_saves import PracticeSaves
+from practice_saves import SCHEMA, PracticeSaves
 from server import app
 
 
@@ -83,6 +83,22 @@ def test_snapshots_baseline_rewind_restart_and_late_write(tmp_path):
         assert entries[-1][0] == "after-fp-changed"
     assert (file.read_bytes(), file.stat().st_mtime_ns) == (b"after-FP", mtime)
     assert other.read_bytes() == b"unrelated"
+
+
+def test_report_during_first_capture_never_reads_a_partial_schema(tmp_path):
+    watcher = PracticeSaves(tmp_path, tmp_path)
+    watcher.path.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(watcher.path)) as writer:
+        assert watcher.report()["sessions"] == []
+        writer.executescript(SCHEMA.split("CREATE TABLE IF NOT EXISTS sessions")[0])
+        assert watcher.report()["sessions"] == []
+        assert not watcher.schema_ready
+    watcher.tick(practice())
+    assert watcher.report()["sessions"][0]["completedLaps"] == 1
+    assert (
+        PracticeSaves(tmp_path, tmp_path).report()["sessions"]
+        == watcher.report()["sessions"]
+    )
 
 
 def test_live_udp_captures_without_dashboard(tmp_path, monkeypatch):

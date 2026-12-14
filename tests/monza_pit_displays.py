@@ -15,6 +15,7 @@ from playwright.sync_api import expect, sync_playwright
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import f125_core
 import server
+from live_timing import live_frame
 
 
 def verify(source):
@@ -52,6 +53,8 @@ def verify(source):
                     current = snapshot
                     expect(page.locator(".race-state b")).to_contain_text(f"LAP {9+i} /")
                     table = page.locator(".after-pit[data-shown-exit]")
+                    if page.locator(".plan-choice[aria-pressed=true]:disabled").count():
+                        page.locator(".plan-choice:enabled").first.focus()
                     expect(table).to_be_visible()
                     shown = table.locator("tbody td")
                     rank = shown.nth(1).inner_text()
@@ -75,10 +78,12 @@ def verify(source):
                     assert behind == (row["after"],row["behindGapMs"])
                     print("L",9+i,"target",target,rank,ahead,behind, flush=True)
                 current = capture(1166042)
-                observed = page.get_by_label("Last pit exit")
-                expect(observed).to_contain_text("COR · 통과 대기")
+                expect(page.get_by_label("Last pit exit")).to_have_count(0)
+                observed = live_frame(current)["lastPitExit"]
+                assert observed["after"] == "COR" and observed["waiting"]
                 current = capture(1168780)
-                expect(observed).to_contain_text("COR · 2.718s")
+                observed = live_frame(current)["lastPitExit"]
+                assert observed["after"] == "COR" and observed["behindGapMs"] == 2718
                 current = capture(replay.duration_ms)
                 expect(page.get_by_label("Pit forecast review")).to_contain_text("실제 출구")
                 actual = page.request.get(url).json()[0]["actual"]
@@ -86,7 +91,9 @@ def verify(source):
                 page.reload()
                 page.get_by_role("button",name="My Race",exact=True).click()
                 expect(page.get_by_label("Pit forecast review")).to_contain_text("COR · 2.718s")
-                expect(page.get_by_label("Pit forecast review")).to_contain_text("뒤 COR 간격 0.515초 크게")
+                assert behind[0] == actual["after"] and behind[1] > actual["behindGapMs"]
+                gap_error = (behind[1] - actual["behindGapMs"]) / 1000
+                expect(page.get_by_label("Pit forecast review")).to_contain_text(f"뒤 COR 간격 {gap_error:.3f}초 크게")
                 expect(page.get_by_label("Pit forecast review")).to_contain_text("피트 손실 실측 없음")
                 browser.close()
         finally:

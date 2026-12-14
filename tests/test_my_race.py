@@ -7,15 +7,15 @@ from server import DNF_SECONDS, DURATION, GRID_SECONDS, LAPS, app, timing_snapsh
 
 
 def test_quick_service_ranks_use_the_selected_laps_traffic():
-    field = [('ME',0,'M',1,90000,[]), ('RIV',23000,'M',1,85000,[])]
+    field = [('ME',0,'M',1,90000,[]), ('RIV',26000,'M',1,85000,[])]
     losses = [(19000,1),(25000,2)]
     forecast = f125_core.race_forecast(field,0,(2,6),(0,False,False),20000,[],quick_losses=[losses,losses])
     assert len(forecast['serviceRejoins']) == len(forecast['rejoins']) == 4
     assert forecast['serviceRejoins'][:2] == [[(1,19000,1),(2,25000,2)], [(2,19000,1),(2,25000,2)]]
     assert all(row == [(2,19000,1),(2,25000,2)] for row in forecast['serviceRejoins'][2:])
     first, second = forecast["rejoins"][:2]
-    assert (first["before"], first["aheadGapMs"], first["after"], first["behindGapMs"]) == (None, None, "RIV", 3000)
-    assert (second["before"], second["aheadGapMs"], second["after"], second["behindGapMs"]) == ("RIV", 2000, None, None)
+    assert (first["before"], first["aheadGapMs"], first["after"], first["behindGapMs"]) == (None, None, "RIV", 2000)
+    assert (second["before"], second["aheadGapMs"], second["after"], second["behindGapMs"]) == ("RIV", 3000, None, None)
 
 
 def test_traffic_ahead_includes_the_three_second_boundary_only_ahead():
@@ -46,7 +46,7 @@ def test_lap_based_forecast_changes_target_and_discards_invalid_samples():
     exits = timing_snapshot(0)["forecast"]["rejoins"]
     assert len(exits) == 27-18
     assert exits[0] == {"position":15,"before":"BEA","after":"HAD","lossMs":12100,
-                        "aheadGapMs":900,"behindGapMs":700,"trafficAhead":[("BEA",900),("OCO",2500)]}
+                        "aheadGapMs":263,"behindGapMs":1387,"trafficAhead":[("BEA",263),("OCO",1910)]}
     assert timing_snapshot(18)["analysis"]["chase"]["deltaMs"] == -300
     for offset in (6, 38, 47, 54, 72, 103):
         assert timing_snapshot(offset)["analysis"] == {"chase":None,"defend":None}
@@ -113,7 +113,9 @@ def test_native_forecast_responds_to_pace_gap_loss_and_weather():
     assert predict(entries=[field[0], ("HAM", 15000, *field[1][2:])])["rejoins"][0]["position"] == 1
     slower = [(*field[0][:-1], [(10, 94900), (11, 94990)]), field[1]]
     for original, changed in zip(base["plans"], predict(entries=slower)["plans"]):
-        assert changed["remainingMs"] - original["remainingMs"] == 10 * 1000
+        assert changed["timeCostsMs"]["pace"] - original["timeCostsMs"]["pace"] == 10 * 1000
+        traffic_delta = changed["timeCostsMs"]["traffic"] - original["timeCostsMs"]["traffic"]
+        assert changed["remainingMs"] - original["remainingMs"] == 10 * 1000 + traffic_delta
     assert all(p["stop"][1] == "I" for p in predict(surface=1)["plans"])
     assert all(p["stop"][1] == "W" for p in predict(surface=2)["plans"])
     assert predict(stops=[(20,"H"),(25,"W")])["plans"][0]["remainingMs"] > base["plans"][0]["remainingMs"]

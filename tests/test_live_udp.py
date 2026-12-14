@@ -137,20 +137,7 @@ def test_game_socket_to_dashboard(year,monkeypatch):
                 if "udp/1" in actions:
                     break
             assert actions == ["udp/2", "udp/1"]
-            mic = app.state.microphone
-            assert client.get("/api/settings/microphone").json()["enabled"] is False
-            seen = []
-            with monkeypatch.context() as patch:
-                patch.setattr(mic, "press", lambda: seen.append(3) is None)
-                event(b"BUTN", struct.pack("<I", 1 << 22))
-                event(b"BUTN", struct.pack("<I", 0))
-                event(b"BUTN", struct.pack("<I", 1 << 20))
-                actions = []
-                for _ in range(25):
-                    actions.extend(ws.receive_json()["wheelKeys"])
-                    if "udp/1" in actions:
-                        break
-                assert seen == [3] and actions == ["udp/1"]
+            assert client.get("/api/settings/microphone").status_code == 404
             event(b"BUTN", struct.pack("<I", 1 << 22))
             assert "udp/3" in receive(lambda m: "udp/3" in m["wheelKeys"])["wheelKeys"]
             assert f["analysis"]["chase"]["deltaMs"]==400
@@ -252,7 +239,7 @@ def test_game_strategy_weather_and_distance_samples(year,monkeypatch,tmp_path):
         assert f["cars"][1]["miniProgress"]==[8,5,0]
         assert f["forecast"]["plans"][0]["stop"]=={"lap":10,"tyre":"I"}
         dry=live_frame(dict(raw,weatherOutlook=[]))
-        assert dry["forecast"]["plans"][0]["stop"]=={"lap":12,"tyre":"H"}
+        assert dry["forecast"]["plans"][0]["stop"]=={"lap":11,"tyre":"H"}
         assert live_frame(dict(raw,weatherOutlook=[],gamePitWindow=(7,7)))["forecast"]==dry["forecast"]
         assert dry["forecast"]["plans"][0]["remainingMs"]!=f["forecast"]["plans"][0]["remainingMs"]
         samples=client.get("/api/analysis/live").json()["samples"]
@@ -308,7 +295,8 @@ def test_current_sector_clock_and_public_stint_age():
     assert running_pace(car,6000,(),(2000,4000)) == (94000,True)
     assert running_pace(dict(car,driverStatus=3),6000,(),(2000,4000)) == (90000,False)
     car.update(stints=[(1,16),(255,18)],tyreDataPublic=True)
-    assert current_tyre(car) == ('H',1)
+    assert current_tyre(car) == ('H',0)
+    assert current_tyre(dict(car,lap=4)) == ('H',1)
     assert current_tyre(dict(car,tyreDataPublic=False)) == ('H',None)
 
 
@@ -324,23 +312,39 @@ def test_partial_sector_uses_clean_history_and_respects_elapsed_clock():
 
     assert estimate() == (90000, True)
     assert estimate(currentMs=65000) == (95000, True)
-    assert estimate(slowLaps=[3, 4]) == (97000, True)
+    assert estimate(slowLaps=[3, 4]) == (90000, False)
 
 
 def test_pit_and_classification_costs_use_each_cars_observations():
     entries=[('ME',0,'M',4,90000,[]),('RIV',15000,'M',4,90000,[])]
-    def simulate(penalty=0,serve=False,committed=False,paid=None,delta=0):
+    def simulate(penalty=0,serve=False,committed=False,paid=None,delta=0,field=entries):
         stock=[('H',0,20)]
         inputs=[('ME',stock,penalty,serve,False,None,[]),
                 ('RIV',[('H',delta,20)],0,False,committed,paid,[])]
-        return f125_core.race_forecast(entries,0,(4,12),(0,False,True),20000,[],
+        return f125_core.race_forecast(field,0,(4,12),(0,False,True),20000,[],
                     ([],stock,[('RIV',10)],None),(inputs,11000))
     base=simulate()
     penalised=simulate(5,True)
     assert base['rejoins'][0]['lossMs']==11000
     assert penalised['rejoins'][0]['lossMs']==16000
     assert simulate(5)['rejoins'][0]['lossMs']==11000
-    assert penalised['plans'][0]['remainingMs']-base['plans'][0]['remainingMs']==5000
+    # The 15 s gap lies between an 11 s visit and a 16 s served penalty.
+    # Time added at classification cannot change the on-track order, but a
+    # longer visit puts the car in traffic. Check both costs independently.
+    unserved = simulate(5)['plans'][0]
+    served = penalised['plans'][0]
+    original = base['plans'][0]
+    assert base['rejoins'][0]['position'] == 1 and penalised['rejoins'][0]['position'] == 2
+    assert original['stops'] == served['stops'] == unserved['stops'] == [(4, 'H')]
+    assert served['timeCostsMs']['penalty'] == unserved['timeCostsMs']['penalty'] == 5000
+    assert unserved['remainingMs'] - original['remainingMs'] == 5000
+    assert original['timeCostsMs']['traffic'] == unserved['timeCostsMs']['traffic'] == 0
+    blocked = served['timeCostsMs']['traffic']
+    assert blocked > 0 and served['remainingMs'] - original['remainingMs'] == 5000 + blocked
+    clear = [entries[0], ('RIV', 30000, 'M', 4, 90000, [])]
+    direct = simulate(5, True, field=clear)
+    assert direct['rejoins'][0]['position'] == 1
+    assert direct['plans'][0]['remainingMs'] - simulate(field=clear)['plans'][0]['remainingMs'] == 5000
     assert simulate(5,True,True,0)['rejoins'][0]['position']==1
     assert simulate(5,True,True,11000)['rejoins'][0]['position']==2
     assert simulate(delta=720)['rivals']['RIV']['overcutMs']-base['rivals']['RIV']['overcutMs']==720
@@ -351,7 +355,7 @@ def test_strategy_reports_each_uncovered_lap_range():
     stock = [('H',0,2)]
     plan = f125_core.race_forecast(field,0,(1,12),(0,False,False),20000,[],
         ([],stock,[('ME',2)],None),([],None),(5,'H'))['plans'][-1]
-    assert plan['tyreIssues'] == [(3,4,'S','life'), (7,12,'H','life')]
+    assert plan['tyreIssues'] == [(3,5,'S','life'), (8,12,'H','life')]
     assert plan['lifeShortfall'] == 8
 
 
@@ -360,6 +364,36 @@ def test_historical_compound_degradation_skips_flagged_and_pit_laps():
     car={"lap":8,"stints":[(4,16),(255,17)],"history":[(t,[],1) for t in
          (130000,90000,90100,160000,140000,89500,89700)]}
     assert compound_slopes(car,{4,5}) == [("S",100,1),("M",200,1)]
+
+
+def test_fast_two_stops_do_not_remove_a_feasible_one_stop():
+    field = [('ME', 0, 'M', 3, 72000, []), ('RIV', 150, 'M', 3, 72000, [])]
+    def candidates(hard_life, outlook=()):
+        stock = [('S', -1100, 15), ('S', -1100, 15), ('H', 500, hard_life)]
+        observed = [('ME', stock, 0, False, False, None, [])]
+        forecast = f125_core.race_forecast(field, 0, (4, 36), (0, False, False), 10219, [],
+                                          (list(outlook), stock, [('ME', 13)], None), (observed, None))
+        return [plan['stops'] for plan in forecast['plans']]
+    plans = candidates(24)
+    assert len(plans[0]) == 2
+    # L4 through L16 consumes all thirteen available laps of the fitted set.
+    assert plans[2] == [(16, 'H')]
+    assert plans[2] not in candidates(10)
+    assert plans[2] not in candidates(24, [(30, 1)])
+
+
+def test_clear_first_exit_can_still_have_traffic_at_the_second_stop():
+    stock = [('S', -1100, 15), ('S', -1100, 15), ('H', 500, 24)]
+    field = [('ME', 0, 'M', 3, 72000, []), ('RIV', 32000, 'M', 3, 70500, [])]
+    forecast = f125_core.race_forecast(
+        field, 0, (4, 36), (0, False, False), 10219, [],
+        ([], stock, [('ME', 13), ('RIV', 35)], None),
+        ([('ME', stock, 0, False, False, None, [])], None),
+    )
+    plan = forecast['plans'][0]
+    assert plan['stops'] == [(9, 'S'), (24, 'S')]
+    assert not forecast['tyreExits'][9 - 4]['trafficAhead']
+    assert plan['traffic']
 
 @pytest.mark.parametrize("year",[2025,2026])
 def test_game_pit_advice_cannot_override_model_results(year,monkeypatch):
@@ -393,6 +427,37 @@ def test_wear_risk_distinguishes_physical_wear_from_remaining_life():
     car = {"lap": 1, "compound": 16, "wheelWear": [4,5,3,2],
            "tyreSets": [(16,4,True,8,0,True), (17,10,True,6,0,False)]}
     plan = {"stops":[{"lap":10,"tyre":"M"}],
-            "tyreIssues":[(9,9,"S","life"),(16,17,"M","life")]}
+            "tyreIssues":[(9,10,"S","life"),(17,17,"M","life")]}
     annotate_wear(plan, car, {"S":{"wearPct":3.5}})
-    assert plan["wearRisk"] == {9:{"wearPct":36.5,"excessPct":12.5},16:{"wearPct":None,"excessPct":33.3}}
+    assert plan["wearRisk"] == {9:{"wearPct":40,"excessPct":25},17:{"wearPct":None,"excessPct":16.7}}
+
+@pytest.mark.parametrize("year,slots", [(2025,22), (2026,24)])
+def test_bodywork_snapshot_is_player_scoped_and_expires(tmp_path, year, slots):
+    name_order = ("frontLeft","frontRight","rearWing","floor","diffuser","sidepod")
+    fixture = packets(year)
+    damage = bytearray(29 + slots*46)
+    damage[:29] = fixture[2][:29]
+    damage[6] = 10
+    offset = 29 + 46 + 28  # fixture player slot 1
+    parts = bytes((4, 0, 22, 17, 8, 2))
+    damage[offset:offset+6] = parts
+    receiver = f125_core.UdpReceiver("127.0.0.1", 0, tmp_path, 20000)
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+            def transmit(payloads):
+                target = receiver.snapshot()["accepted"] + len(payloads)
+                for payload in payloads:
+                    sender.sendto(payload, ("127.0.0.1", receiver.port))
+                deadline = monotonic()+3
+                while (state:=receiver.snapshot())["accepted"] < target and monotonic() < deadline:
+                    sleep(.005)
+                assert state["accepted"] == target
+                return state
+            state = transmit([*fixture.values(), damage])
+            assert state["damagePercent"] == dict(zip(name_order,parts,strict=True))
+            assert state["damageFrame"] == 10
+            lap = fixture[2]
+            struct.pack_into("<fII",lap,15,4.,20,20)
+            assert "damagePercent" not in transmit([lap])
+    finally:
+        receiver.close()

@@ -1,9 +1,12 @@
 import asyncio
+from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
+from PIL import Image
 
-from game_mfd import RacePitSync, TyreRow, set_next_tyre
+from game_mfd import RacePitSync, TyreRow, read_pit_panel, set_next_tyre
 from live_timing import recommend_plan
 
 
@@ -23,12 +26,28 @@ class PitPanel:
     async def press(self, key):
         self.keys.append(key)
         if key == "down":
-            self.row = TyreRow(0, self.row.tyre)
+            self.row = TyreRow(self.row.down - 1, self.row.tyre)
         else:
             assert self.row.down == 0
             index = self.choices.index(self.row.tyre) + (1 if key == "right" else -1)
             self.row = TyreRow(0, self.choices[index % len(self.choices)])
             self.transient = TyreRow(0, "W")
+
+
+def test_driver_capture_changes_medium_to_requested_soft():
+    pixels = np.array(Image.open(Path(__file__).parent / "fixtures/mfd-next-medium.png"))
+    panel = PitPanel()
+    panel.row = read_pit_panel(pixels)
+    assert panel.row == TyreRow(2, "M")
+    asyncio.run(set_next_tyre("S", lambda: True, lambda: panel))
+    assert panel.keys == ["down", "down", "left"] and panel.read() == TyreRow(0, "S")
+
+    pixels[136:, 575:661] = 0
+    assert read_pit_panel(pixels) == TyreRow(2, None)
+    panel.row = TyreRow(1, None)
+    with pytest.raises(ValueError, match="판독 실패"):
+        asyncio.run(set_next_tyre("S", lambda: True, lambda: panel))
+    assert panel.keys[3:] == ["down"]
 
 
 def test_select_compound_only_on_verified_tyre_row():
@@ -135,3 +154,17 @@ def test_probability_of_improving_position_precedes_time():
     plans[2]["tyreIssues"] = [(9,10,"S","stock")]
     assert recommend_plan(plans, 8) == "B"
     assert recommend_plan(plans, 1) == "B"  # Leading: expected position breaks the tie.
+
+
+def test_p1_outcomes_then_rejoin_traffic_and_stop_count():
+    safe = {"id": "A", "scenarioRanks": [2]*5, "remainingMs": 1000, "lifeShortfall": 0,
+            "stops": [{"lap": 14, "tyre": "H"}], "traffic": False}
+    attack = dict(safe, id="B", scenarioRanks=[1, 1, 3, 3, 3], remainingMs=1100)
+    assert recommend_plan([safe, attack], 4) == "B"
+    attack.update(scenarioRanks=[2]*5, remainingMs=950, traffic=True)
+    assert recommend_plan([attack, safe], 4) == "A"
+    attack.update(traffic=False, stops=[{"lap":9,"tyre":"S"},{"lap":24,"tyre":"S"}])
+    assert recommend_plan([attack, safe], 4) == "A"
+    safer_gain = dict(safe, scenarioRanks=[6]*5)
+    higher_finish = dict(attack, scenarioRanks=[2,2,2,8,8])
+    assert recommend_plan([safer_gain, higher_finish], 8) == "B"

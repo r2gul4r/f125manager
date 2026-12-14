@@ -6,7 +6,7 @@ import pytest
 
 import gp_advisor as module
 from demo_strategy import Plan
-from gp_advisor import GpAdvisor, gp_key
+from gp_advisor import AdvisorView, GpAdvisor, gp_key
 
 
 def test_gp_continuity_and_validated_commit(monkeypatch, tmp_path):
@@ -90,6 +90,15 @@ def test_gp_continuity_and_validated_commit(monkeypatch, tmp_path):
             await service.configure("test-model", "unsupported")
         await service.configure("test-model", "high")
         assert GpAdvisor(tmp_path).preferences() == ("test-model", "high")
+        assert service.preferences(radio=True) == (module.RADIO_MODEL, "low")
+        await service.configure("test-model", "medium", radio=True)
+        assert GpAdvisor(tmp_path).preferences(radio=True) == ("test-model", "medium")
+        with pytest.raises(ValueError):
+            await service.configure("test-model", "unsupported", radio=True)
+        assert service.preferences() == ("test-model", "high")
+        assert service.preferences(radio=True) == ("test-model", "medium")
+        await service.configure(None, None, radio=True)
+        assert GpAdvisor(tmp_path).preferences(radio=True) == (None, None)
         reply = await service.propose(gp, frame, 200)
         assert turn_options == [(None, None), ("test-model", "high")]
         with pytest.raises(ValueError, match="이전"):
@@ -102,7 +111,7 @@ def test_gp_continuity_and_validated_commit(monkeypatch, tmp_path):
         ]
         assert reply["choices"]["B"]["lap"] == 6
         original = Plan("M", ((12,"H"),))
-        service.commit(gp, "123/1", original, reply["id"], (10,1000,"A"))
+        service.commit(gp, "123/1", original, decision=(10,1000,"A"))
         assert service.restore_decision(gp,"123/2",12,0) == (original,"A")
         assert service.restore_decision(gp,"123/3",9,0) == (None,None)
         assert service.saved_plan(other, frame["session"]) is None
@@ -114,4 +123,16 @@ def test_gp_continuity_and_validated_commit(monkeypatch, tmp_path):
         assert GpAdvisor(tmp_path).saved_choices(gp, later) == first
         assert service.saved_plan(gp, frame["session"]) == original
 
+    asyncio.run(run())
+
+def test_unarmed_fp_telemetry_is_not_strategy_evidence(tmp_path):
+    service = GpAdvisor(tmp_path)
+    a, b = AdvisorView(service), AdvisorView(service)
+    raw = {"format":2026,"track":11,"seasonLink":1,"weekendLink":3,"uid":"10","strategyRules":(0,79),
+           "practiceLaps":[(True,1,3,17,0,0,81912,3.91),(True,1,4,17,1,0,81980,3.80)]}
+    async def run():
+        await asyncio.gather(a.prepare(raw,tmp_path,50), b.prepare(raw,tmp_path,51))
+        assert not a.profiles and not b.profiles
+        await a.prepare(dict(raw,weekendLink=4,uid="11"),tmp_path,53)
+        assert not a.profiles
     asyncio.run(run())

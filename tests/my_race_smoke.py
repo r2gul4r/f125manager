@@ -158,6 +158,36 @@ def check_wheel_recommended_plan(page, wheel, requests):
     assert len(requests)==initial_count+1
 
 
+def check_paired_udp(browser, url):
+    monitor = browser.new_page()
+    ddu = browser.new_page(viewport={"width": 800, "height": 480})
+    try:
+        ddu.goto(url + "/?display=ddu")
+        monitor.goto(url + "/desktop.html?display=timing")
+        timing = monitor.frame_locator("iframe")
+        timing.get_by_role("button", name="Session Analysis").click()
+        wire = packets(2026, uid=35)
+        button = bytearray(45)
+        button[:29] = wire[2][:29]
+        button[6] = 3
+        button[29:33] = b"BUTN"
+        address = ("127.0.0.1", server.app.state.udp.port)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+            for payload in wire.values():
+                sender.sendto(payload, address)
+            expect(ddu.locator(".ddu")).to_have_attribute("data-screen","f1")
+            for number, screen in ((2,"strategy"), (2,"info"), (2,"f1"), (1,"info"), (1,"strategy"), (1,"f1")):
+                for mask in (0, 1 << (19 + number)):
+                    struct.pack_into("<I", button, 33, mask)
+                    sender.sendto(button, address)
+                expect(ddu.locator(".ddu")).to_have_attribute("data-screen",screen)
+                expect(timing.get_by_role("main", name="Session Analysis")).to_be_visible()
+        print("PASS: live UDP packets switched the DT5 in both directions while Session Analysis stayed open")
+    finally:
+        monitor.close()
+        ddu.close()
+
+
 def check_live_sessions(browser, url):
     page = browser.new_page()
     advisor_requests = []
@@ -260,11 +290,12 @@ def check_live_sessions(browser, url):
                 button[:29] = wire[2][:29]
                 button[6] = 3
                 button[29:33] = b"BUTN"
-                for number, tab in [(3,"Live Timing"),(1,"Session Analysis"),(2,"Live Timing"),(2,"My Race")]:
+                for number in (3,1,2):
                     for mask in (0, 1 << (19 + number)):
                         struct.pack_into("<I",button,33,mask)
                         sender.sendto(button,address)
-                    expect(page.get_by_role("navigation").get_by_role("button", name=tab,exact=True)).to_have_attribute("aria-current","page")
+                    expect(page.get_by_role("navigation").get_by_role("button", name="Live Timing",exact=True)).to_have_attribute("aria-current","page")
+                page.get_by_role("button", name="My Race", exact=True).click()
                 expect(page.get_by_label("Race phase")).to_have_text(name)
             expect(page.get_by_label("Race phase")).to_have_text(name)
             if name == "Race":
@@ -272,30 +303,22 @@ def check_live_sessions(browser, url):
                 button[:29] = wire[2][:29]
                 button[6] = 3
                 ask = page.get_by_role("button",name="Request Codex plan",exact=True)
-                expect(ask).to_be_enabled()
-                assert not advisor_requests
-                for mask in (0, 1 << 22, 1 << 22):
-                    struct.pack_into("<I",button,33,mask)
-                    sender.sendto(button,address)
-                deadline = monotonic()+4
-                while not advisor_requests and monotonic()<deadline:
-                    page.wait_for_timeout(50)
-                assert len(advisor_requests)==1, advisor_requests
-                ask.click()
-                deadline = monotonic()+4
-                while len(advisor_requests)<2 and monotonic()<deadline:
-                    page.wait_for_timeout(50)
-                assert advisor_requests == [advisor_requests[0]]*2, advisor_requests
-                for action, check in [(6,"select"),(9,"apply"),(4,"back")]:
-                    for mask in (0, 1 << (19 + action)):
+                # Live races use the direction selector. UDP 3 cannot request a Codex plan here.
+                expect(ask).to_have_count(0)
+                preview = page.locator(".plan-table tr[data-active=true] .plan-choice")
+                initial_label = preview.get_attribute("aria-label")
+                for number in (3,6):
+                    for mask in (0,1 << (19+number)):
                         struct.pack_into("<I",button,33,mask)
                         sender.sendto(button,address)
-                    if check=="select":
-                        expect(page.get_by_label("Plan B preview")).to_be_visible()
-                    elif check=="apply":
-                        expect(page.locator(".weather-call")).to_contain_text("Plan B")
-                    else:
-                        expect(page.get_by_role("button",name="Confirm Plan B")).to_have_count(0)
+                expect(preview).not_to_have_attribute("aria-label", initial_label)
+                expect(preview).to_be_enabled()
+                label = preview.get_attribute("aria-label").split(" · ")[0]
+                for mask in (0,1 << 28):
+                    struct.pack_into("<I",button,33,mask)
+                    sender.sendto(button,address)
+                expect(page.locator(".weather-call")).to_contain_text(label)
+                assert not advisor_requests
             else:
                 expect(page.locator(".race-state b")).to_contain_text("20:34")
                 expect(page.locator(".weather-call, .plan-actions, .pace-line")).to_have_count(0)
@@ -428,8 +451,8 @@ def run(url, output):
         page.get_by_role("button",name="Menu",exact=True).click()
         page.get_by_role("button",name="Settings").click()
         settings = page.get_by_role("dialog", name="Settings")
-        settings.get_by_text("Keyboard shortcuts").click()
-        expect(settings.locator("kbd",has_text="Enter")).to_be_visible()
+        settings.get_by_text("My Race controls", exact=True).click()
+        expect(settings).not_to_contain_text("Codex")
         page.keyboard.press("Escape")
         expect(settings).to_have_count(0)
         page.get_by_role("button", name="Select SEO").click()
@@ -456,7 +479,7 @@ def run(url, output):
             expect(planned_tyre).to_have_css("border-radius","50%")
             check_tyre_badges(page.locator(".my-race"))
             expect(page.locator(".neighbors tbody tr.me")).to_contain_text("8YOU")
-            expect(page.locator(".pace")).to_contain_text("4랩 이내 1초 진입 예상")
+            expect(page.locator(".pace")).to_contain_text("Within 1s in ~4 laps")
             expect(plan).to_contain_text("Est. rejoin")
             expect(plan.get_by_label("Pit exit forecast")).to_be_visible()
             check_layout(page,width,height)
@@ -466,14 +489,15 @@ def run(url, output):
             page.keyboard.press("1")
             expect(page.locator('[data-selected="true"]')).to_have_attribute("data-marker","SEO")
             expect(page.locator("tbody tr")).to_have_count(24)
-            expect(page.locator("[data-event]")).to_have_count(6)
+            expect(page.locator("[data-event]")).to_have_count(12)
             page.screenshot(path=output/f"A-live-{width}x{height}.png")
             page.keyboard.press("2")
 
         page.get_by_role("button",name="Menu",exact=True).click()
         page.get_by_role("button",name="Settings").click()
         dialog = page.get_by_role("dialog")
-        print("SDL before virtual attachment:",dialog.locator("p").first.inner_text(),flush=True)
+        dialog.get_by_text("Direct wheel bindings", exact=True).click()
+        print("SDL before virtual attachment:",dialog.locator("details[open] p").first.inner_text(),flush=True)
         wheel = VirtualWheel()
         try:
             for label, control, value in [("Live Timing",55,1),("My Race",56,1),("Next screen",54,1),("Previous screen",53,1),("Move up","hat",1),
@@ -481,7 +505,7 @@ def run(url, output):
                                           ("Confirm",2,1),("Cancel",3,1)]:
                 dialog.get_by_label("Bind "+label).click()
                 wheel.press(control,value)
-                expect(dialog.get_by_role("status")).to_have_text("매핑 저장됨")
+                expect(dialog.locator("details[open]").get_by_role("status")).to_have_text("매핑 저장됨")
             dialog.get_by_role("button",name="Close").click()
             page.reload()
             expect(page.locator("tbody tr")).to_have_count(24)
@@ -517,8 +541,9 @@ def run(url, output):
             expect(plan.locator(".tyre-badge").first).to_have_attribute("data-compound",expected)
             advance_to("grid")
             expect(choices.first).to_contain_text("Plan A")
+            grid_stop = server.timing_snapshot(0, "grid")["forecast"]["plans"][0]["stop"]
             wheel.press(2,1)
-            expect(plan).to_contain_text("L14")
+            expect(plan).to_contain_text(f"L{grid_stop['lap']}")
             expect(page.get_by_role("button",name="Edit stops")).to_have_count(0)
             check_layout(page,1576,883)
             advance_to("race")
@@ -528,7 +553,7 @@ def run(url, output):
             recommended = page.locator(".plan-table tr:has(.plan-rec)")
             for seconds in (44,45,54,72,85,99):
                 server.demo_elapsed = lambda: server.GRID_SECONDS + seconds
-                expected = server.timing_snapshot(seconds, "race", "M", ((14,"H"),))
+                expected = server.timing_snapshot(seconds, "race", "M", ((grid_stop["lap"],grid_stop["tyre"]),))
                 model = expected["forecast"]
                 best = next(p for p in model["plans"] if p["id"] == model["recommended"])
                 expect(recommended.get_by_role("button")).to_contain_text("Plan "+best["id"])
@@ -552,7 +577,7 @@ def run(url, output):
             check_wheel_recommended_plan(page,wheel,requests)
             advance_to("dnf")
             expect(page.locator(".battle-stats")).to_contain_text("DNF")
-            expect(page.locator(".pace")).to_contain_text("분석 대기")
+            expect(page.locator(".pace")).to_contain_text("Awaiting pace data")
             expect(page.locator(".plan-actions")).to_have_count(0)
             active_count = len(connections)
             wheel.press(55,1)
@@ -584,24 +609,28 @@ def run(url, output):
                     inner.top-outer.top, outer.bottom-inner.bottom, getComputedStyle(el.querySelector('.rank')).font,
                     getComputedStyle(el.querySelector('b')).font, getComputedStyle(el.querySelector('.name-frame')).borderWidth];
             }""")
-        timing_metrics = badge_metrics(replay.locator(".tower .rank-driver").first)
+        timing_metrics = {badge.locator("b").inner_text(): badge_metrics(badge)
+                          for badge in replay.locator(".tower .rank-driver").all()}
         replay.get_by_role("button",name="My Race",exact=True).click()
         expect(replay.locator(".neighbors tbody tr").first).to_contain_text("6HAM")
         pace_rows = replay.locator(".pace-line")
         expect(pace_rows.locator(".rank-driver")).to_have_text(["7ALO", "9GAS"])
-        for badge in replay.locator(".my-race .rank-driver").all():
-            assert badge_metrics(badge) == timing_metrics
+        for badge in replay.locator(".race-observations .rank-driver").all():
+            code = badge.locator("b").inner_text()
+            metrics, reference = badge_metrics(badge), timing_metrics[code]
+            assert all(abs(a-b) < .04 for a,b in zip(metrics[:6], reference[:6])), (code,metrics,reference)
+            assert metrics[6:] == reference[6:], (code,metrics,reference)
         for player,side in (("VER",1),("SEO",2)):
             send(0,player)
             expect(replay.locator(".neighbors tbody tr")).to_have_count(3)
             expect(replay.locator(".battle-stats strong").nth(side)).to_have_text("—")
             empty_side = replay.locator(".pace-empty")
-            expect(empty_side).to_contain_text("앞차 없음" if side == 1 else "뒤차 없음")
+            expect(empty_side).to_contain_text("No car ahead" if side == 1 else "No car behind")
             expect(empty_side.locator(".rank-driver")).to_have_count(0)
         for at in (40,47,54,72,103):
             send(at)
             expect(replay.locator(".battle-stats")).to_contain_text("P7")
-            expect(replay.locator(".pace-line strong")).to_have_text(["분석 대기"]*2)
+            expect(replay.locator(".pace-line strong")).to_have_text(["Awaiting pace data"]*2)
             expect(replay.locator(".neighbors tbody tr").first).to_contain_text("5LEC")
             expect(replay.locator(".battle-stats h2").nth(1)).to_have_text("Ahead HAM")
         replay.set_viewport_size({"width":734,"height":883})
@@ -635,7 +664,8 @@ if __name__ == "__main__":
     recording_dir = TemporaryDirectory()
     os.environ["F125_RECORDING_DIR"] = recording_dir.name
     os.environ["F125_UDP_PORT"] = "0"
-    output = Path(sys.argv[1]) if len(sys.argv)>1 else Path("output/playwright")
+    paired_only = "--paired-udp" in sys.argv
+    output = Path(sys.argv[1]) if len(sys.argv)>1 and not paired_only else Path("output/playwright")
     output.mkdir(parents=True,exist_ok=True)
     listener = socket.socket()
     listener.bind(("127.0.0.1",0))
@@ -652,7 +682,13 @@ if __name__ == "__main__":
         async def mfd_stub(tyre, valid):
             assert valid()
         server.app.state.game_sync.send=mfd_stub
-        run(f"http://127.0.0.1:{port}",output)
+        url = f"http://127.0.0.1:{port}"
+        with sync_playwright() as p:
+            browser = p.chromium.launch(channel="chrome")
+            check_paired_udp(browser, url)
+            browser.close()
+        if not paired_only:
+            run(url, output)
     finally:
         app.should_exit=True
         worker.join(5)

@@ -11,7 +11,7 @@ def run(page, url, output):
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(url+"?source=demo")
     page.get_by_role("button", name="My Race", exact=True).click()
-    expect(page.get_by_text("Recent pace")).to_be_visible()
+    expect(page.locator(".race-observations > .tyre-summary:last-child")).to_be_visible()
     plan = page.get_by_label("Selected strategy")
     dialog = page.locator("main.tool-screen")
     comparison = page.get_by_role("region",name="Strategy comparison")

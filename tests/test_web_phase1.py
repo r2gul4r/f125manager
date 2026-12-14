@@ -54,11 +54,17 @@ def test_minis_progress_per_car_reset_and_freeze():
     assert all(not c["minis"] and c["liveSectors"] == [None]*3 for c in timing_snapshot(0,"grid")["cars"])
 
 
-def test_mock_ws_receives_fresh_frames():
+def test_mock_ws_receives_fresh_frames(monkeypatch):
+    import server
+
     with TestClient(app) as client:
+        # A suite-wide clock can land in the stationary grid or DNF interval.
+        # Keep the real elapsed clock and start this check mid-race.
+        monkeypatch.setattr(server, "SESSION_START", server.monotonic())
         assert client.get("/api/health").json()["native_core"] == "f125_core"
         with client.websocket_connect("/ws/demo") as socket:
             first, second = socket.receive_json(), socket.receive_json()
+            assert first["mode"] == second["mode"] == "race"
             assert len(first["cars"]) == 24
             assert [car["code"] for car in first["cars"][-2:]] == ["KIM", "SEO"]
             assert all(sum(car["sectors"]) == car["lastMs"] for car in first["cars"])

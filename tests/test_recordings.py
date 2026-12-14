@@ -3,6 +3,7 @@
 import json
 import socket
 import struct
+from pathlib import Path
 from time import monotonic, sleep
 
 import pytest
@@ -13,6 +14,45 @@ import f125_core
 import recordings
 from live_timing import live_frame
 from server import app
+
+
+def test_vegas_red_flag_skipped_lap_stays_excluded_after_flashback():
+    from live_timing import pit_laps, running_pace
+    path = Path(__file__).resolve().parents[1] / "data/recordings/1794984853910028-d6e27a03e0531774"
+    if not (path / "manifest.json").is_file():
+        pytest.skip("Las Vegas race recording is local")
+    reader = f125_core.Replay(path)
+    restart = reader.advance(302000)
+    after = reader.advance(440000)
+    assert after["epoch"] > restart["epoch"]
+    me = next(c for c in after["cars"] if c["slot"] == after["player"])
+    assert me["history"][3][0] == 233413 and {3,4,5}.issubset(me["slowLaps"])
+    assert running_pace(me,after["length"],pit_laps(after,me),after["sectorStarts"]) == (99365,False)
+
+
+def test_brazil_replay_prices_hard_one_stop_against_soft_two_stops():
+    path = Path(__file__).resolve().parents[1] / "data/recordings/1794977637763338-799e724e4f04ba22"
+    if not (path / "manifest.json").is_file():
+        pytest.skip("Brazil race recording is local")
+    reader = f125_core.Replay(path)
+    raw = reader.advance(630000)
+    frame = live_frame(raw)
+    assert frame["lap"] == 8 and raw["pitLossSamples"] == 0 and raw["pitLossMs"] == 20000
+    plans = frame["forecast"]["plans"]
+    picked = next(row for row in plans if row["id"] == frame["forecast"]["recommended"])
+    # The first-sector straight at 4.75s is not a full-lap reference.
+    # Compare the two hard windows under the same completed-lap estimates.
+    assert picked["stops"] == [{"lap": 13, "tyre": "H"}]
+    later_hard=next(p for p in plans if p["stops"]==[{"lap":14,"tyre":"H"}])
+    assert picked["remainingMs"] < later_hard["remainingMs"]
+    # With rival stop distributions the two hard windows tie on positions.
+    # The earlier stop wins on time and still beats the extra stop on ranks.
+    assert all(a <= b for a,b in zip(picked["scenarioRanks"],later_hard["scenarioRanks"],strict=True))
+    two = next(row for row in plans if [s["tyre"] for s in row["stops"]] == ["S", "S"])
+    assert picked["remainingMs"] < two["remainingMs"]
+    assert sum(picked["scenarioRanks"]) < sum(two["scenarioRanks"])
+    later = reader.advance(1445000)
+    assert later["pitLossSamples"] == 11 and later["pitLossMs"] == 17881
 
 
 @pytest.mark.parametrize("boundary", [None, "flashback", "stop"])
