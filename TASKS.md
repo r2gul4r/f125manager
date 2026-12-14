@@ -3,6 +3,7 @@
 ## 2026-12-14 자동 전략 DDU 공개용 빌드 검증 · Phase 6/8/9
 
 - [x] 개인 기록과 로컬 런타임을 제외한 소스에서 Rust 45건, 웹 22건, 앱 Python 672건 통과. 녹화가 있어야 하는 5건은 건너뜀. Windows 임시 프로세스 검사 1건은 별도 실행한 결과에 포함함.
+- [x] 공개용 사본에서 건너뛴 5건은 로컬 녹화로 별도 통과함. Windows CI의 Clippy 1.100에서 걸린 `chunks_exact_to_as_chunks`는 랩별 256개 표본 묶음에 `as_chunks_mut`를 적용해 수정함. `cargo fmt --all --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` 통과. 새 코어로 `python -m pytest -q tests/test_expected_rank.py tests/test_expected_rank_scores.py tests/test_strategy_validation.py` 58건 통과.
 - [x] 루트에서 `npm --prefix web ci`, `npm --prefix web test`, `npm --prefix web run build`로 검증함. 자동 전략 화면의 예상 완주 순위와 변경 확률, 피트 복귀 예측 및 UDP 9·4 전환은 `tests/ddu_decision_smoke.py`에서 확인함. 이 검사는 자체 레이스 녹화와 해당 녹화의 `tests/strategy_replay.py` 결과가 필요함.
 
 - [x] GP별 Codex 자유 무전. Settings → Race radio를 켜고 게임의 UDP Action 3으로 질문하면 로컬 STT가 인식한 텍스트와 그 시점의 경기 요약을 기존 GP 스레드에 전달한다. 일반·후속 질문은 영어 TTS로 답하고, 주행 중 명시적인 전략 재작성 요청은 Rust로 최신 세션·타이어·가능 스톱을 재검증한 뒤 My Race A/B/C에 게시한다. 플랜 선택은 운전자에게 남긴다. 합성 경기에서 실제 Codex 두 턴(9.9초/15.3초, 음성 처리 제외), H 26/24/28랩 및 열린 대시보드의 교체를 각각 검증했다. 재현: `python -m pytest tests/test_radio.py tests/test_gp_advisor.py`. 실제 새 자유 무전의 발화 종료→첫 출력 지연은 다음 주행에서 측정.

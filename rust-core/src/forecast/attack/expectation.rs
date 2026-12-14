@@ -103,7 +103,7 @@ impl PlayerPace {
         let mut tyre = me.tyre;
         let mut next = stops.iter().peekable();
         let mut running = [0; DRAWS];
-        for (lap, times) in (race.lap..=race.end).zip(elapsed.chunks_exact_mut(DRAWS)) {
+        for (lap, times) in (race.lap..=race.end).zip(elapsed.as_chunks_mut::<DRAWS>().0) {
             // The in-lap still uses the old set unless the timing line was
             // crossed in the lane before service.
             let stop = next.next_if(|s| s.0 == lap).map(|s| s.1);
