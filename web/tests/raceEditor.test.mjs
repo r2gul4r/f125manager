@@ -52,23 +52,23 @@ test('moving only previews; one press applies the displayed schedule',()=>{
     assert.equal(editPlan(preview.editor,'ok',frame).confirm,undefined);
 });
 
-test('grid FP plan and Codex actions remain reachable without an editor',()=>{
+test('grid offers no plans even with a cached pre-race recommendation',()=>{
   const pre={start:'H',stops:[],modelMs:100};
   const frame={...race,mode:'grid',lap:0,preRace:{plans:[pre]},advisor:{available:true,plan:{}}};
-  assert.deepEqual(editPlan({cursor:0},'ok',frame).confirm,{start:'H',stops:[]});
-  assert.equal(editPlan({cursor:4},'ok',frame).advisor,'askCodex');
-  assert.equal(editPlan({cursor:5},'ok',frame).advisor,'applyCodex');
+  assert.equal(editPlan({cursor:0},'ok',frame).confirm,undefined);
+  assert.equal(editPlan({cursor:3},'down',frame).editor.cursor,0);
+  assert.deepEqual(editPlan({cursor:4},'ok',frame),{editor:{cursor:0}});
 });
 
-test('expired row blocks confirmation and wheel skips it in both directions until renewal',()=>{
-  const locked=plans.map(p=>({...p,codexExpired:p.id==='B'}));
+test('unavailable row blocks confirmation and wheel skips it in both directions until renewal',()=>{
+  const locked=plans.map(p=>({...p,directionAvailable:p.id!=='B'}));
   const frame={...race,forecast:{...race.forecast,plans:locked}};
   assert.equal(editPlan({cursor:1},'ok',frame).confirm,undefined);
   assert.equal(editPlan({cursor:0},'down',frame).editor.cursor,2);
   assert.equal(editPlan({cursor:2},'up',frame).editor.cursor,0);
   const display=new PlanDisplay();
   display.update(race);
-  assert.equal(display.update(frame).forecast.plans[1].codexExpired,true);
+  assert.equal(display.update(frame).forecast.plans[1].directionAvailable,false);
   assert.deepEqual(editPlan({cursor:1},'ok',display.update(race)).confirm.stops,stops);
 });
 
@@ -91,4 +91,13 @@ test('hold A/B/C within the lap while live pit estimates keep updating',()=>{
     const cache=new PlanDisplay();cache.update(race);
     assert.equal(cache.update({...next,...change}).forecast.recommended,'C');
   }
+});
+
+test('matching schedules update their predicted times without changing the accepted recommendation',()=>{
+  const display=new PlanDisplay();
+  display.update(race);
+  const repriced=plans.map(p=>({...p,remainingMs:125000}));
+  const next=display.update({...race,forecast:{recommended:'B',plans:repriced}}).forecast;
+  assert.deepEqual(next.plans.map(p=>p.remainingMs),[125000,125000,125000]);
+  assert.equal(next.recommended,'A');
 });

@@ -30,12 +30,17 @@ nav button[aria-current="page"] {box-shadow:inset 0 -4px var(--red);color:white;
 .neighbors tr.me td:first-child {box-shadow:inset .25vw 0 var(--gold)}
 .neighbors th:first-child,.neighbors td:first-child {text-align:left}
 .neighbors .rank-driver {vertical-align:middle}
-.tyre-summary,.pace,.race-observations .pace-history {margin-top:1.6vh;padding-top:1.35vh;border-top:1px solid #46464e}
-.race-observations :is(.neighbors,.tyre-summary,.pace,.pace-history) h2 {font-size:clamp(18px,2.45vh,28px)}
+.tyre-summary,.pace {margin-top:1.6vh;padding-top:1.35vh;border-top:1px solid #46464e}
+.race-observations :is(.neighbors,.tyre-summary,.pace) h2 {font-size:clamp(18px,2.45vh,28px)}
 .current-set {display:flex;justify-content:space-between;align-items:center;margin-top:.7vh;gap:.6em}
 .tyre-life {display:grid;text-align:right;gap:.2em}
 .tyre-life b {font-size:clamp(14px,1.9vh,22px)}.tyre-life small {color:var(--muted)}
 .race-body .tyre-summary .current-set .race-tyre {--tyre-size:clamp(32px,4.7vh,54px);font-size:clamp(15px,2vh,22px)}
+@media (min-width:1000px) {
+  .race-body .neighbors td {height:clamp(32px,4.7vh,52px);font-size:clamp(15px,1.2vw,24px)}
+  .race-body .pace-calls {gap:.8em}
+  .race-body .tyre-summary {margin-top:auto;padding-block:1.8vh}
+}
 .my-race .race-tyre {justify-content:flex-start;vertical-align:middle;font-size:1.65vw;font-weight:750;letter-spacing:normal}
 .race-tyre {--tyre-size:clamp(28px,4.29vw,84px)}
 .tyre-summary .tyres small {display:block;color:#bcbdc6;font-size:.8em}
@@ -46,9 +51,9 @@ nav button[aria-current="page"] {box-shadow:inset 0 -4px var(--red);color:white;
 .pace-line:only-of-type,.pace-calls:has(.pace-empty) .pace-line {grid-column:1/-1}
 .pace-line>strong {font-size:clamp(19px,2.9vh,34px);line-height:1.25;word-break:keep-all}
 .pace-line small {font-size:clamp(12px,1.35vh,16px);color:#c6c6d0;word-break:keep-all}
-.race-observations .pace-history {text-align:left}
-.pace-history .lap-strip>div {padding-inline-start:.6em}
-.pace-opponent {display:inline-flex;align-items:center;gap:.45em}
+.pace-opponent {display:inline-flex;align-items:center;gap:.45em;flex-wrap:wrap}
+.pace-opponent .rival-plan {margin-left:auto;color:var(--gold);font-variant-numeric:tabular-nums}
+.pace-line .rival-estimate {color:#f2f2f5;font-variant-numeric:tabular-nums}
 .race-strategy {border-left:1px solid #606068;padding-left:2.1vw;display:flex;flex-direction:column}
 .strategy-title {display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #696971;padding-bottom:1.3vh}
 .strategy-title h2 {font-size:2.4vw}
@@ -84,28 +89,22 @@ kbd {display:inline-block;border:1px solid #66666e;border-radius:4px;padding:.08
 .wheel-dialog details {margin:1em 0}.wheel-dialog summary {cursor:pointer}
 .display-settings {display:flex;flex-wrap:wrap;gap:.5em 1.25em}
 .display-settings label {display:inline-flex;align-items:center;gap:.5em}
+.radio-input {margin-top:.6em;align-items:center}
+.radio-input label {min-width:0;max-width:100%}
+.radio-input select {min-width:0;max-width:22em}
 .display-settings select {font:inherit;color:inherit;background:#29292f;border:1px solid #666;border-radius:3px;padding:.35em}
 .wheel-dialog dl>div {display:flex;justify-content:space-between;align-items:center;padding:.2em 0}
 .wheel-row {display:grid;grid-template-columns:6em 1fr auto auto;align-items:center;gap:6px;margin-bottom:6px}
-@media (min-width:1000px) and (min-aspect-ratio:3/2) {
-  .wheel-dialog:has(.settings-sections) {width:min(1040px,94vw);font-size:clamp(13px,1.8vh,16px)}
-  .settings-sections {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto 1fr;gap:0 2em}
-  .settings-wheel {grid-column:2;grid-row:1/3}
-  .settings-help {grid-column:1}
-  .settings-help dl {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:1em}
-}
+.radio-volume {display:grid;gap:.65em;margin:.9em 0}
+.radio-volume-row {display:grid;grid-template-columns:minmax(5em,8em) minmax(40px,1fr) 3.2em 5.5em;align-items:center;gap:.55em}
+.radio-volume input {width:100%;accent-color:#e10600}
+.radio-volume output {text-align:right;font-variant-numeric:tabular-nums}
 @media(max-aspect-ratio:1/1) {
   .race-body {grid-template-columns:1fr}.race-strategy {margin-top:1.5rem;padding:1rem 0;border:0}
 }
-.codex-actions {display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
-.codex-actions p {margin:0}
-.codex-actions [aria-pressed=true] {outline:2px solid var(--yellow,#ffdf59)}
 
-.fp-tyres,.grid-setup {border-top:1px solid #494950;padding:.6em 0}
-.fp-tyres table {width:100%;margin-top:.5em;text-align:right}
-.fp-tyres th:first-child,.fp-tyres td:first-child {text-align:left}
-.fp-tyres td {padding:.25em 0}
-.fp-tyres small,.grid-setup small {display:block;color:#bcbcc5;font-size:.78em}
+.grid-setup {border-top:1px solid #494950;padding:.6em 0}
+.grid-setup small {display:block;color:#bcbcc5;font-size:.78em}
 .grid-setup h3 {margin:.45em 0}
 .grid-setup h3 strong {color:#ffdf61}
 
@@ -182,11 +181,6 @@ kbd {display:inline-block;border:1px solid #66666e;border-radius:4px;padding:.08
 .rejoin-neighbours>span {border-inline-start:1px solid #46464f}
 .rejoin-forecast small {white-space:nowrap;color:var(--muted);font-size:.85em}
 .rejoin-forecast .rejoin-summary>b {font-size:clamp(24px,1.65vw,34px);line-height:1;font-variant-numeric:tabular-nums}
-@container strategy (min-width:49rem) {
-  .weather-call:has(.rejoin-forecast) {grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:.65em}
-  .weather-call .rejoin-forecast {grid-column:2;grid-row:1/3;grid-template-columns:auto repeat(2,minmax(max-content,1fr))}
-  .weather-call .recommended-stops {grid-column:1;font-size:clamp(20px,1.38vw,28px);gap:.3em}
-}
 @container strategy (max-width:29rem) {
   .rejoin-forecast {grid-template-columns:repeat(2,minmax(0,1fr));row-gap:.4em}
   .rejoin-summary {grid-column:1/-1;display:flex;align-items:baseline;justify-content:center;gap:.5em}
@@ -195,3 +189,8 @@ kbd {display:inline-block;border:1px solid #66666e;border-radius:4px;padding:.08
 .plan-check {color:var(--gold)}
 
 .grid-setup>button {display:block;width:100%;margin:.3em 0}
+
+.race-strategy .current-plan {border-inline-start:4px solid var(--gold);padding:.65em .9em;background:#232329}
+.current-plan .recommended-stops {font-family:var(--timing-font);font-weight:750;font-size:clamp(29px,3.5vh,44px);line-height:1.12}
+.current-plan .recommended-stops > b {white-space:nowrap}
+.current-plan .plan-waiting {font-size:.7em;color:var(--muted)}

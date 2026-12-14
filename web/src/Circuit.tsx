@@ -58,9 +58,17 @@ function MarshalWarning({venue,zones}: {venue:CircuitMap; zones:NonNullable<Fram
 interface Sample {time: number; phases: Map<string,number>; lap: number}
 const renderDelay = 120; // Keep one 10 Hz snapshot in reserve to follow bends and the finish line.
 
-export function Circuit({venue, cars, selected, lap, flag, yellowSectors,marshalZones}: {flag: string; yellowSectors?: number[]; marshalZones?:Frame['marshalZones']; venue: CircuitMap; cars: Car[]; selected: Car; lap: number}) {
+export function Circuit({venue, cars, selected, lap, flag, yellowSectors,marshalZones,fitArtwork=false}: {fitArtwork?:boolean; flag: string; yellowSectors?: number[]; marshalZones?:Frame['marshalZones']; venue: CircuitMap; cars: Car[]; selected?: Car; lap: number}) {
   const layout = useMemo(()=>trackLayout(venue), [venue]);
   const {location} = layout;
+  const viewBox = useMemo(()=>{
+    if (!fitArtwork) return '0 0 1252 704';
+    // The artwork's corner labels extend at most 51 source pixels beyond the sampled path.
+    const xs = layout.path.map(([x])=>x), ys = layout.path.map(([,y])=>y);
+    const left = Math.max(0, Math.min(...xs)-56), top = Math.max(0, Math.min(...ys)-56);
+    const right = Math.min(1252, Math.max(...xs)+56), bottom = Math.min(704, Math.max(...ys)+56);
+    return [left,top,right-left,bottom-top].join(' ');
+  },[fitArtwork,layout]);
   const layer = useRef<SVGGElement>(null);
   const history = useRef<Sample[]>([]);
   useLayoutEffect(() => {
@@ -110,9 +118,9 @@ export function Circuit({venue, cars, selected, lap, flag, yellowSectors,marshal
   }, [location, venue.id]);
 
   // The selected car stays visible when cars occupy the same part of the track.
-  const ordered = [...cars].sort((a,b) => Number(a.code===selected.code)-Number(b.code===selected.code) || b.position-a.position);
+  const ordered = [...cars].sort((a,b) => Number(a.code===selected?.code)-Number(b.code===selected?.code) || b.position-a.position);
   return <section className="circuit panel" aria-label={venue.officialName+" track map"} data-circuit={venue.id}>
-    <svg viewBox="0 0 1252 704" role="img" aria-label={`${venue.officialName} · positions of ${cars.length} drivers`}>
+    <svg viewBox={viewBox} role="img" aria-label={`${venue.officialName} · positions of ${cars.length} drivers`}>
       <defs>
         <mask id="suzuka-underpass" maskUnits="userSpaceOnUse" x="0" y="0" width="1252" height="704">
           <rect width="1252" height="704" fill="white"/>
@@ -122,9 +130,9 @@ export function Circuit({venue, cars, selected, lap, flag, yellowSectors,marshal
       <image className="circuit-art" href={`/circuits/timing/${venue.id}.webp`} width="1252" height="704"/>
       {marshalZones && <MarshalWarning venue={venue} zones={flag==='YELLOW'?marshalZones:[]}/>}
       {(!marshalZones || flag!=='YELLOW') && <FlagEdges id={venue.id} flag={flag} sectors={yellowSectors}/>}
-      <g ref={layer}>{ordered.map(car => <g key={car.code}><g style={teamBadgeStyle(car.color, car.retired)} data-marker={car.code} data-selected={car.code===selected.code}>
+      <g ref={layer}>{ordered.map(car => <g key={car.code}><g style={teamBadgeStyle(car.color, car.retired)} data-marker={car.code} data-selected={car.code===selected?.code}>
         <title>P{car.position} {car.code}</title>
-        <circle r="19" fill="var(--team)" stroke={car.code===selected.code?'white':'#16171b'} strokeWidth={car.code===selected.code?3:1.5}/>
+        <circle r="19" fill="var(--team)" stroke={car.code===selected?.code?'white':'#16171b'} strokeWidth={car.code===selected?.code?3:1.5}/>
         <text textAnchor="middle" dominantBaseline="central" className="map-code">{car.code}</text>
       </g></g>)}</g>
     </svg>

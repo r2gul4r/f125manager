@@ -35,11 +35,16 @@ export function ExitNeighbour({frame,exit,side}:{frame:Frame;exit?:TyreExit;side
 
 export function AfterPit({frame,lap,exit}:{frame:Frame;lap:number;exit?:TyreExit}) {
   return <table className="outlook-table after-pit" aria-label="After pit" data-shown-exit={exit ? lap : undefined}>
-    <caption>After pit <span className="lap-reference">L{lap} · Tyres only</span></caption>
+    <caption>After pit <span className="lap-reference">L{lap} · Tyres only</span>
+      {exit?.crossoverPosition && <small> · {crossoverText(exit)}</small>}</caption>
     <colgroup/><colgroup/><colgroup/>
     <thead><tr><th>Ahead</th><th>My position</th><th>Behind</th></tr></thead>
     <tbody><tr><td><ExitNeighbour frame={frame} exit={exit} side="ahead"/></td><td>{exit?'P'+exit.position:'—'}</td><td><ExitNeighbour frame={frame} exit={exit} side="behind"/></td></tr></tbody>
   </table>;
+}
+
+export function crossoverText(exit:TyreExit) {
+  return `동시 날씨 대응 시 P${exit.crossoverPosition} · 나머지 차량 스테이 아웃 시 P${exit.position}`;
 }
 
 function TrafficAhead({frame,exit}:{frame:Frame;exit?:TyreExit}) {

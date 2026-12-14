@@ -17,7 +17,11 @@
   <iframe title="Race dashboard" data-desktop-shell></iframe>
   <script>
     try { document.documentElement.dataset.layout = localStorage.getItem('pitwall.display.layout') || 'fill'; } catch {}
-    document.querySelector('iframe').src = new URLSearchParams(location.search).get('source') === 'demo' ? './?source=demo' : './';
+    const query = new URLSearchParams(location.search);
+    const panel = new URL('./', location.href);
+    if (query.get('source') === 'demo') panel.searchParams.set('source', 'demo');
+    if (query.get('display') === 'timing') panel.searchParams.set('display', 'timing');
+    document.querySelector('iframe').src = panel.href;
     function fitDashboard() {
       document.documentElement.style.setProperty('--fit', Math.min(innerWidth / 1920, innerHeight / 1080));
     }

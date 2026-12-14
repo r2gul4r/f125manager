@@ -1,0 +1,99 @@
+/* The footer sits outside the strategy viewport. Scale the 800 x 462 sheet as one unit. */
+.ddu-decisions {
+  --u:min(.125cqw,100cqh / 462);
+  box-sizing:border-box; height:100cqh; padding:calc(10 * var(--u)) calc(12 * var(--u));
+  display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:88fr 202fr 128fr; gap:calc(12 * var(--u));
+  font:600 calc(16 * var(--u))/1.12 var(--ui-font); font-variant-numeric:tabular-nums;
+  color:#f6f6f8; background:#0e0e12; white-space:nowrap;
+}
+.ddu-decisions .plan-band {
+  display:grid; grid-template-columns:1.62fr 1.1fr .98fr; align-items:center;
+  background:#202026; border-left:calc(5 * var(--u)) solid var(--gold);
+}
+.plan-band>div { display:grid; gap:calc(6 * var(--u)); justify-items:center }
+.plan-band>div+div { border-left:1px solid #4b4b53 }
+.plan-band>div>span { color:#c6c6d0; font-size:calc(15 * var(--u)) }
+.plan-band .plan-call { padding-left:calc(17 * var(--u)); justify-items:start }
+.plan-band .plan-call>span {
+  color:var(--gold); display:flex; align-items:center; gap:calc(12 * var(--u)); font-size:inherit;
+}
+.plan-band .plan-call i { width:1px; height:calc(14 * var(--u)); background:#696965 }
+.plan-band strong {
+  display:flex; align-items:center; gap:calc(13 * var(--u)); --tyre-size:1em;
+  font-size:calc(34 * var(--u)); line-height:1.12;
+}
+.plan-band .plan-life strong { font-size:calc(23 * var(--u)); line-height:calc(35 * var(--u)) }
+.plan-band .plan-life strong[data-short=true] { color:#ff7974 }
+.plan-band .plan-finish strong { color:var(--gold); line-height:1.2 }
+
+.order-compare { display:grid; grid-template-columns:1fr 1fr; gap:calc(12 * var(--u)) }
+.order-panel {
+  border:1px solid #3d3e48; display:grid; grid-template-rows:repeat(3,calc(46 * var(--u))) 1fr;
+  background:#1b1b21; min-width:0;
+}
+.order-panel>.order-strip {
+  display:flex; align-items:center; gap:calc(12 * var(--u)); padding:0 calc(16 * var(--u));
+  background:#2b2c34; border-bottom:1px solid #464750; font-size:calc(20 * var(--u));
+}
+.order-strip small { color:#b9b9c4; font-size:calc(15 * var(--u)) }
+.order-strip b { font-size:calc(28 * var(--u)); margin-left:auto }
+.projected>.order-strip b, .projected>.order-strip>span, .projected .order-pair strong { color:var(--gold) }
+.order-empty { grid-row:2/-1; display:grid; place-items:center; font-size:1.25em; color:var(--muted) }
+.order-pair {
+  display:grid; grid-template-columns:calc(100 * var(--u)) 1fr auto; align-items:center;
+  padding:0 calc(16 * var(--u));
+}
+.order-pair+.order-pair { border-top:1px solid #363640 }
+.order-pair>span:first-child { color:#c4c4cf }
+.order-pair strong { font-size:calc(22 * var(--u)) }
+.order-pair strong small { font-size:.73em; margin-left:calc(3 * var(--u)) }
+.order-pair .rank-driver { font-size:calc(16 * var(--u)); justify-self:start }
+.order-stats { display:flex; align-items:center; border-top:1px solid #41414a; background:#16161b }
+.order-stats>div {
+  flex:1; display:grid; justify-items:center; gap:calc(5 * var(--u));
+  font-size:calc(14 * var(--u)); color:#bcbcc7;
+}
+.order-stats>div+div { border-left:1px solid #41414a }
+.order-stats strong { color:white; font-size:calc(18 * var(--u)) }
+.order-stats .delay-risk { color:var(--gold); font-size:calc(17 * var(--u)) }
+
+.order-panel.ddu-decision { grid-template-rows:calc(43 * var(--u)) 1fr }
+.ddu-decision>.order-strip { padding-inline:calc(14 * var(--u)) }
+.ddu-decision>.order-strip>small { color:var(--gold) }
+.ddu-decision>.order-stats { border:0; background:inherit }
+.ddu-decision>.order-stats strong { font-size:calc(23 * var(--u)) }
+.plan-delta,.plan-delta>span:first-child { display:flex; align-items:center; gap:calc(8 * var(--u)); --tyre-size:calc(22 * var(--u)) }
+.plan-delta { margin-left:auto }
+.plan-delta>span:first-child { color:#c0c0cc }
+.plan-delta>svg { width:calc(24 * var(--u)); margin-inline:calc(6 * var(--u)) calc(4 * var(--u)); color:#c0c0cc }
+.finish-odds { display:grid; grid-template-columns:calc(190 * var(--u)) 1fr; align-items:center }
+.finish-odds>div:first-child {
+  font-size:calc(17 * var(--u)); font-variant-numeric:normal; line-height:1.32;
+  display:grid; gap:calc(4 * var(--u)); padding-left:calc(18 * var(--u));
+}
+.finish-odds>div:first-child span { font-size:calc(15 * var(--u)); color:#c4c4cf }
+.decision-outcomes {
+  display:flex; align-items:center; border-left:1px solid #45454e; position:relative;
+  padding:0 calc(8 * var(--u)) calc(12 * var(--u)); color:#d0d0db;
+}
+.decision-outcomes>div:not(.odds-bar) { flex:1; display:grid; justify-items:center; gap:calc(4 * var(--u)) }
+.decision-outcomes b { color:white; font-size:calc(26 * var(--u)) }
+.decision-outcomes>div:first-child b { color:#61ed94 }
+.decision-outcomes>div:nth-child(3) b { color:#ff8984 }
+.odds-bar { height:calc(5 * var(--u)); position:absolute; inset-inline:calc(17 * var(--u)); bottom:0; display:flex }
+.odds-bar i { background:#9a9aa5 }
+.odds-bar i:first-child { background:#61ed94 }
+.odds-bar i:last-child { background:#ff7974 }
+
+.decision-waiting {
+  height:100cqh; display:grid; place-items:center; color:var(--muted);
+  font:600 min(3.5cqw,6cqh)/1.16 var(--ui-font);
+}
+.ddu-footer .ddu-plans-toggle {
+  margin-right:auto; border:0; border-left:2px solid var(--gold); color:#eeeef2;
+  background:#28282f; padding:0 8px; font:inherit; font-weight:650; white-space:nowrap; cursor:pointer;
+}
+.ddu-footer .ddu-plans-toggle[aria-pressed=true] { color:var(--gold) }
+@media (max-width:660px), (max-height:355px) {
+  .ddu-footer:has(.ddu-plans-toggle) { font-size:10px; line-height:15px }
+}

@@ -103,7 +103,7 @@ export function Diagnostics({status}:{status:string}) {
     onChange={e=>pick(e.target.value as keyof typeof diagnostics)}>{Object.keys(diagnostics).map(k=><option key={k}>{k}</option>)}</select></label>
     <label>Fixture format <select value={format} onChange={e=>setFormat(e.target.value)}><option>2026</option><option>2025</option></select></label></div>
     <h3>Simulated diagnostics</h3><dl className="metric-list">{Object.entries({'UDP format':format,'Packet stream':d.stream,'Packet rate':d.rate,
-      'Estimated loss':d.loss,'Snapshot age':d.age,'Storage':d.storage,'Codex connection':d.agent}).map(([name,value])=>
+      'Estimated loss':d.loss,'Snapshot age':d.age,'Storage':d.storage}).map(([name,value])=>
       <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
     <p lang="ko">선택한 상태를 재현하는 더미 진단값임. 실제 장치에는 설정을 전송하지 않음.</p></>;
 }

@@ -29,9 +29,11 @@ export class PlanDisplay {
       this.exits=[];
       return frame;
     }
-    const context=JSON.stringify([frame.session,frame.recordingHold,me.code,frame.lap,frame.flag,
+    const context=JSON.stringify([frame.directionMode,frame.activeDirection,frame.directionMode && frame.forecast?.plans.map(p=>[p.directionAvailable,p.stops]),frame.session,frame.recordingHold,me.code,frame.lap,frame.flag,
       frame.weather.surface,frame.weather.rain,frame.weather.outlook?.map(x=>x.rain),
-      me.pit,me.tyre,frame.advisor?.id,(frame.forecast ?? frame.previousPlans)?.plans.filter(p=>p.codexExpired).map(p=>p.id)]);
+      me.pit,me.tyre,frame.forecast?.lateStint?.action,frame.forecast?.lateStint?.tyre,
+      frame.holdingPlan,frame.holdingPlan && frame.plan?.stops,frame.strategyCall?.kind,frame.strategyCall?.target,frame.strategyCall?.at,frame.strategyCall?.tyre,
+      frame.strategyCall && frame.holdingPlan===false && frame.forecast?.plans.find(p=>p.id===frame.forecast?.recommended)?.stops]);
     const stock=frame.availableTyres?.slice().sort().join(',');
     if (context!==this.context || (stock!==undefined && stock!==this.stock)) {
       this.context=context;
@@ -45,7 +47,17 @@ export class PlanDisplay {
       return frame.previousPlans && this.published ?
         {...frame,previousPlans:{...frame.previousPlans,...this.published}} : frame;
     }
-    this.published ??= {plans:forecast.plans,recommended:forecast.recommended,cleanSamples:forecast.cleanSamples};
+    if (!this.published) {
+      this.published={plans:forecast.plans,recommended:forecast.recommended,cleanSamples:forecast.cleanSamples};
+    } else if (forecast.plans.length===this.published.plans.length && this.published.plans.every((old,i)=>{
+      const live=forecast.plans[i];
+      const before=old.stops ?? [old.stop], after=live.stops ?? [live.stop];
+      return old.id===live.id && before.length===after.length &&
+        before.every((s,n)=>s.lap===after[n].lap && s.tyre===after[n].tyre);
+    })) {
+      // Reprice comparable schedules together at the new timing point.
+      this.published={...this.published,plans:forecast.plans,cleanSamples:forecast.cleanSamples};
+    }
     return {...frame,forecast:{...this.displayExits(frame,forecast,sampleMs),...this.published}};
   }
 

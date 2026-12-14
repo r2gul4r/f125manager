@@ -1,0 +1,11 @@
+.fp-dash{grid-row:1/-1;min-height:0;display:grid;grid-template-rows:11% 1fr;font-family:var(--ui-font);background:#101116;color:#f3f3f6}
+.fp-dash header,.fp-dash h2,.fp-dash nav{display:flex;align-items:center;gap:10px}
+.fp-dash header{padding:0 1.5%;border-bottom:2px solid var(--red);background:#191a20;font-size:clamp(13px,2.2vw,22px)}
+.fp-dash button{font:inherit;cursor:pointer;color:inherit}.fp-dash header button{margin-left:auto;border:1px solid #877949;box-shadow:inset 3px 0 var(--gold);background:#323024;padding:5px 10px;font-size:clamp(11px,1.9vw,18px)}.fp-dash button:disabled{opacity:.62;cursor:default}
+.fp-body{min-height:0;display:grid;grid-template-columns:60fr 40fr;gap:4px}.fp-chart,.fp-dash aside{background:#191a20;padding:2% 3%;min-width:0;display:flex;flex-direction:column}
+.fp-dash nav{border-bottom:1px solid var(--border);gap:1px}.fp-dash nav button{padding:5px 11px;border:0;border-bottom:3px solid transparent;background:transparent;font-size:clamp(11px,1.7vw,17px)}.fp-dash button[aria-pressed=true]{border-color:var(--gold);background:#25252c}
+.fp-dash h2{justify-content:space-between;margin:12px 0;font-size:clamp(12px,2.3vw,22px)}.fp-dash small{font:600 clamp(9px,1.4vw,14px) Arial,sans-serif;color:#bdbec8}
+.fp-chart svg,.fp-empty{width:100%;flex:1;min-height:0}.fp-chart svg text{font:11px var(--timing-font);fill:#c5c6d0}.fp-empty{display:grid;place-items:center;color:#aeb0bb;font-size:14px}
+.fp-legend{padding-bottom:8px;font:600 12px Arial,sans-serif;color:var(--gold)}.fp-legend span{margin-left:8px;color:#9b9da8}.fp-compound{border-top:1px solid var(--border);padding:8px 0;color:#fff}
+.fp-dash dl{display:grid;grid-template-columns:auto 1fr;align-content:start;margin:0}.fp-dash dt,.fp-dash dd{border-top:1px solid var(--border);margin:0;padding:1.7vh 0;align-content:center}.fp-dash dt{font:600 clamp(11px,1.7vw,17px) Arial,sans-serif}.fp-dash dd{text-align:right;font-size:clamp(13px,2.35vw,23px)}
+.fp-dash footer{margin-top:auto;padding:8px 2px;border-top:2px solid var(--gold);font-size:clamp(11px,1.5vw,15px)}

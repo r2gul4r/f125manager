@@ -1,0 +1,42 @@
+{
+  "Version": 2,
+  "Id": "3e6129a7-25cb-4a01-8e9d-ceefb48af266",
+  "BaseWidth": 800,
+  "BaseHeight": 480,
+  "BackgroundColor": "#FF111115",
+  "Screens": [{
+    "ScreenId": "6c53bc41-60c4-47f5-a272-cad8804d530b",
+    "Id": "0b5b289a-e042-4ec5-a732-02e7aa7dc63b",
+    "Name": "Race Engineer",
+    "InGameScreen": true,
+    "IdleScreen": true,
+    "PitScreen": true,
+    "IsSelected": true,
+    "BackgroundColor": "#FF111115",
+    "Items": [{
+      "$type": "SimHub.Plugins.OutputPlugins.GraphicalDash.Models.WebPageItem, SimHub.Plugins",
+      "Id": "e57edd91-5b02-4632-97dd-aa0f0181ad20",
+      "Name": "Race Engineer DDU",
+      "ClickThrough": false,
+      "StartAddress": "http://127.0.0.1:8888/f125-ddu.html?v=2",
+      "Visible": true,
+      "Width": 800,
+      "Height": 480,
+      "Left": 0,
+      "Top": 0,
+      "BorderStyle": {},
+      "BackgroundColor": "#FF111115"
+    }]
+  }],
+  "Images": [],
+  "Metadata": {
+    "ScreenCount": 1,
+    "InGameScreensIndexs": [0],
+    "IdleScreensIndexs": [0],
+    "PitScreensIndexs": [0],
+    "MetadataVersion": 2,
+    "Width": 800,
+    "Height": 480,
+    "IsOverlay": false
+  }
+}

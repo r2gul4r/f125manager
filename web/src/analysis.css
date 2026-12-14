@@ -7,13 +7,7 @@
 .strategy-title button,.work-panel button {cursor:pointer}
 .strategy-title {gap:.5em;flex-wrap:wrap}
 .strategy-title button {margin-left:auto;font-size:clamp(10px,.85vw,17px)}
-.my-race .pace-history {margin-top:1.1vh}
-.pace-history h2 {font-size:clamp(12px,1.2vw,21px)}
-.pace-history small,.work-panel dt {color:#b9bac5}
-.pace-history h2 small {font-size:.62em;font-weight:500}
-.lap-strip {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,6.8em),1fr));margin:.4em 0;gap:.9em}
-.lap-strip div {display:grid;gap:.2em;box-shadow:inset 2px 0 #666}
-.pace-history {font-size:clamp(10px,.77vw,15px);text-align:center}
+.work-panel dt {color:#b9bac5}
 .stint-bar {display:flex;min-height:1.6em;gap:2px;margin:.65em 0;font-size:clamp(10px,.78vw,15px)}
 .stint-bar>span {flex-basis:0;overflow:hidden;white-space:nowrap;background:#24252b;border-top:3px solid var(--rubber);padding:.2em 0;text-align:center}
 .weather-call {display:grid;gap:.32em;padding:.65em .8em;margin:.4em 0;background:#1d1d22;border-inline-start:3px solid #5b5b64;font-size:clamp(12px,.85vw,17px);line-height:1.35}
@@ -68,9 +62,6 @@
 .plan-table {table-layout:fixed}
 .plan-table>thead>tr>th:not(:first-child),
 .plan-table>tbody>tr:not(.plan-preview)>td:not(:first-child) {text-align:center}
-.plan-table tr.expired-plan {background:#101014;color:#a5a5ab}
-.plan-table .expired-plan :is(.plan-choice,.stop-sequence) {opacity:.48}
-.plan-table .expired-mark {color:#ff5353;font-size:1.65em;vertical-align:middle;line-height:1}
 .plan-table>thead th:nth-child(1) {width:26%}
 .plan-table>thead th:nth-child(2) {width:29%}
 .plan-table>thead th:nth-child(3) {width:17%}
@@ -107,7 +98,7 @@
 .trace-chart {width:100%;height:auto;background:#1b1c22}
 .trace-key b {color:#ffe469}.work-panel .scrubber {display:flex;flex:1}
 .scrubber input {flex:1;accent-color:#e73c43}
-@media(max-aspect-ratio:1/1){.strategy-title button {margin-left:0}.work-panel th,.work-panel td {padding:.55em .3em}.lap-strip {gap:.5em}}
+@media(max-aspect-ratio:1/1){.strategy-title button {margin-left:0}.work-panel th,.work-panel td {padding:.55em .3em}}
 
 /* A monitor has room for a third column when plan details are expanded. */
 @media (min-aspect-ratio:3/2) {
@@ -146,6 +137,30 @@
 .pit-results table {width:100%;border-collapse:collapse;text-align:left}
 .pit-results :is(th,td) {padding:.35em .5em;border-bottom:1px solid #37373d}
 .pit-results th {color:var(--muted);font-size:.85em}
+.strategy-review {overflow-x:auto; font-variant-numeric:tabular-nums}
+.strategy-review table {min-width:51em; table-layout:fixed}
+.strategy-review th:nth-child(1) {width:35%}
+.strategy-review th:nth-child(2) {width:18%}
+.strategy-review th:nth-child(3) {width:19%}
+.strategy-review td {vertical-align:top; padding-block:.55em; line-height:1.35}
+.strategy-review .review-secondary {font-size:.84em}
+.strategy-review .validation {font-size:.91em; margin-bottom:.6em; color:#d1d1d7}
+.strategy-review .validation :is(ul,ol) {padding:0; margin:.45em 0; list-style:none}
+.strategy-review .validation li {display:flex; align-items:baseline; flex-wrap:wrap; gap:.18em 1.35em; padding:.42em .55em; border-top:1px solid #37373d}
+.strategy-review .validation b {color:#fff}
+.strategy-review .validation :is(b,span) {white-space:normal; overflow-wrap:anywhere}
+.strategy-review .validation summary {cursor:pointer; padding:.55em; background:#202026; color:#eeeef2}
+.strategy-review .validation ol {max-height:13.2em; overflow:auto; overscroll-behavior:contain}
+.strategy-review .validation ol li {box-sizing:border-box; min-height:2.2em; line-height:1.25}
+.strategy-review .validation ol li:not(.scored) span:last-child {color:var(--muted)}
+.strategy-review .validation ol li.scored {background:#202026; color:#fff}
+.strategy-review .validation ol b {min-width:7.5em}
+.strategy-review .validation ol span:first-of-type {flex:1 1 14em}
+.decision-trace {font-size:.9em; margin-top:.3em; max-width:42ch; white-space:normal; overflow-wrap:anywhere}
+.decision-trace summary {color:#d8d8df; cursor:pointer}
+.decision-trace ol {list-style:none; padding:0; max-height:16em; overflow:auto}
+.decision-trace li {padding:.35em 0; border-top:1px solid #38383d}
+.decision-trace small,.pit-results .review-secondary {display:block; color:#b6b6bd; margin-top:.2em}
 .pit-review-findings {padding:.55em .5em 1em}
 .pit-review-findings ul {margin:0;padding-inline-start:1.2em}
 .pit-review-findings p {margin:.4em 0 0;color:var(--muted)}
@@ -153,8 +168,6 @@
 .my-race .pit-results h3 {font-size:1.1em}
 
 .plan-comparison thead {background:#24242a}
-.race-strategy .codex-actions button {font:inherit;color:inherit;background:#26262c;border:1px solid #54545e;border-radius:3px;padding:.35em .6em;cursor:pointer}
-.race-strategy .codex-actions {font-size:clamp(12px,.85vw,17px);margin:.35em 0}
 .race-note:empty {display:none}
 @media (min-aspect-ratio:3/2) {
   .race-strategy .race-choices:not(.editing) {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.4vw}

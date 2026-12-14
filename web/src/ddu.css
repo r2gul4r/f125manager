@@ -1,0 +1,163 @@
+#root:has(> .ddu) { display:block }
+.ddu {
+  display:grid; grid-template:minmax(0,1fr) auto / minmax(0,1fr); height:100dvh;
+  overflow:hidden; background:#111115; color:#f6f6f8; font-size:16px;
+}
+.ddu-footer {
+  display:flex; align-items:center; justify-content:flex-end; gap:12px;
+  padding-inline:12px; color:#bebec7; background:#17171c; font:12px/18px var(--ui-font);
+}
+.ddu-footer > span { white-space:nowrap }
+.ddu-footer .ddu-strategy-status { overflow:hidden; text-overflow:ellipsis }
+.ddu-footer .ddu-strategy-status:empty { display:none }
+.ddu-external { width:100%; height:100%; border:0 }
+.ddu-driving { position:relative; min-height:0; container-type:size }
+/* PFM21 centres its 16:9 canvas inside the DT5. Anchor the strip to that canvas. */
+.ddu-pit-call {
+  --dash-unit:min(1cqw,1.77778cqh);
+  position:absolute; left:50%; top:calc(50% - 18.5 * var(--dash-unit)); transform:translate(-50%,-50%);
+  display:flex; align-items:center; gap:calc(.8 * var(--dash-unit)); white-space:nowrap;
+  padding:calc(.3 * var(--dash-unit)) calc(.9 * var(--dash-unit)); pointer-events:none;
+  border:1px solid #484848; background:#090909; color:#fff;
+  font:800 calc(2.6 * var(--dash-unit))/1 'Arial',sans-serif;
+}
+.ddu-pit-call .tyre-badge { --tyre-size:1.22em }
+.ddu-pit-call small { font-size:.7em; padding-left:.5em; border-left:1px solid currentColor; letter-spacing:.02em }
+.ddu-pit-call[data-box=true] { border-color:#ffc52b; background:#ffc52b; color:#111 }
+.quali-timing {
+  min-height:0; display:grid; grid-template-columns:minmax(0,58fr) minmax(0,42fr);
+  gap:4px; overflow:hidden; background:#0c0d12;
+}
+.quali-standings {
+  width:100%; height:100%; table-layout:fixed; border-spacing:0; text-align:center;
+  font:650 12px/1 'Segoe UI',sans-serif; font-variant-numeric:tabular-nums;
+}
+.quali-standings thead th {
+  height:22px; font:700 10px/1 var(--display-font); text-transform:uppercase; color:#cbcbd2;
+  background:#202127; border-bottom:2px solid var(--red);
+}
+.quali-standings th:first-child { width:12% }
+.quali-standings th:nth-child(2) { width:15% }
+.quali-standings th:nth-child(8) { width:8% }
+.quali-standings th:nth-child(9) { width:7.5% }
+.quali-standings :is(th,td) { padding:0; white-space:nowrap }
+.quali-standings tbody :is(th,td) { border-bottom:1px solid #34353e }
+.quali-standings tbody tr { background:#191a20 }
+.quali-standings tbody tr:nth-child(even) { background:#202127 }
+.quali-standings tbody tr.player { background:#383324; box-shadow:inset 3px 0 var(--gold) }
+.quali-standings .rank-driver { font-size:10px; vertical-align:middle }
+.quali-standings .tyre-badge { --tyre-size:15px }
+.quali-standings .mini-strip { height:2px; margin:1px auto 0 }
+.quali-side { min-height:0; display:grid; grid-template-rows:25px minmax(0,1fr) auto auto; gap:3px }
+.quali-session { display:flex; gap:8px; align-items:center; padding-inline:7px; border-bottom:2px solid var(--red); background:#191a20 }
+.quali-session b,.quali-session time { font:750 15px/1 var(--display-font) }
+.quali-session time { margin-left:auto }
+.quali-flag { color:var(--flag-yellow); font-size:12px }
+.quali-flag[data-flag=RED] { color:#ff716c }
+.quali-session small,.quali-personal small { color:#bfc0ca }
+.quali-side .circuit,.quali-side .sectors { grid-row:auto; margin:0 }
+.quali-side .sectors h2 { font-size:12px }
+.quali-side .sectors li { font:650 12px/1.15 'Segoe UI',sans-serif; min-height:17px; gap:3px; grid-template-columns:max-content 3.3em }
+.quali-side .sectors .rank-driver { font-size:9px }
+.quali-personal { display:grid; grid-template-columns:1fr 2fr; background:#202127; border-top:2px solid var(--gold) }
+.quali-personal > div { display:grid; gap:3px; padding:6px 8px }
+.quali-personal > div + div { border-left:1px solid var(--border) }
+.quali-personal small { font:700 11px/1 var(--display-font); text-transform:uppercase }
+.quali-personal strong { font:800 clamp(22px,3.5vw,32px)/1.1 var(--timing-font) }
+.ddu-idle { align-self:center; text-align:center }
+.ddu-idle h2 { font-size:29px; line-height:1.1; margin:0 }
+.ddu-idle p { margin-top:12px; color:#c5c5ce; font-size:19px }
+
+.ddu-strategy-viewport { min-height:0; container-type:size; overflow:clip }
+.ddu-strategy-sheet { transform-origin:top center }
+.ddu .race-strategy { box-sizing:border-box; min-height:100cqh; margin:0; border:0; overflow:visible; padding:8px 12px 4px }
+.ddu .race-strategy .strategy-title { display:none }
+.ddu .race-strategy .weather-call { grid-template-columns:minmax(0,1fr) auto; align-items:center; padding:8px 12px; margin:0; gap:3px 12px; background:#1e1e24 }
+.ddu .weather-call > small { font-size:15px }
+.ddu .weather-call > small:last-child:not(:first-child) { grid-column:1/-1 }
+.ddu .race-strategy .recommended-stops { font-size:34px; min-height:38px }
+.ddu .weather-call .recommended-stops { grid-column:1; grid-row:2 }
+.ddu .weather-call > small { grid-column:1/-1 }
+.ddu .weather-call > small:first-child { grid-column:1; grid-row:1 }
+.ddu .plan-finish-target { grid-column:2; grid-row:1/3; display:grid; align-content:center; justify-items:end; padding-inline-start:14px; border-left:1px solid var(--border) }
+.ddu .plan-finish-target small { color:var(--muted); font:650 13px/1.3 system-ui,sans-serif }
+.ddu .plan-finish-target strong { color:var(--gold); font:750 34px/1.1 var(--timing-font) }
+.ddu .weather-call .rejoin-forecast { grid-column:1/-1; grid-row:auto; grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr)); margin:0; font-size:15px }
+.ddu .rejoin-neighbours .exit-neighbour { gap:5px; font-size:15px }
+.ddu .rejoin-forecast .rejoin-summary { display:flex; flex-wrap:wrap; justify-content:center; gap:3px 8px }
+.ddu .rejoin-summary small:last-child:not(:first-child) { flex-basis:100%; white-space:normal }
+.ddu .race-strategy .plan-comparison { flex:1 0 auto; display:flex; flex-direction:column; margin:6px 0 2px }
+.ddu .race-strategy .panel-tools { margin:2px 0 5px }
+.ddu .race-strategy .plan-comparison .panel-tools h3 { margin:0; font-size:20px }
+.ddu .plan-comparison .lap-reference { font-size:16px }
+.ddu .race-strategy .work-scroll { overflow:visible; max-height:none }
+.ddu .race-strategy .plan-table { font-size:18px; line-height:1.1 }
+.ddu .plan-table th:first-child { width:29% }
+.ddu .plan-table th:nth-child(2) { width:25% }
+.ddu .plan-table th:nth-child(3), .ddu .plan-table th:nth-child(4) { width:16% }
+.ddu .race-strategy .plan-table th { padding:3px 4px; font-size:14px }
+.ddu .race-strategy .plan-table td { padding:2px 4px }
+.ddu .race-strategy .plan-choice { min-height:36px; padding:3px 4px; font-size:18px; line-height:1.1 }
+.ddu .plan-table .plan-rec { font-size:12px; margin-inline-start:5px }
+.ddu .race-strategy .plan-choice small, .ddu .plan-table td small { font-size:14px }
+.ddu .plan-table .schedule-stop .tyre-badge { --tyre-size:22px }
+.ddu .race-strategy .plan-preview section { padding:5px 10px; gap:4px; font-size:17px }
+.ddu .plan-preview section .stint-bar { min-height:24px; font-size:14px }
+
+.ddu-info.my-race {
+  --s:min(1px,.125vw,.208333vh);
+  display:block; min-height:0; overflow:auto; padding:calc(8 * var(--s)) calc(12 * var(--s)); scrollbar-width:thin;
+}
+.ddu-info .race-observations {
+  min-height:100%; padding:0; display:grid; grid-template-columns:minmax(0,55fr) minmax(0,45fr);
+  grid-template-rows:auto auto 1fr auto; align-items:start; gap:calc(7 * var(--s)) calc(14 * var(--s));
+}
+.ddu-info .race-observations > * { grid-column:1/-1; margin:0 }
+.ddu-info .race-caption { font-size:calc(15 * var(--s)) }
+.ddu-info .battle-stats h2 { font-size:calc(18 * var(--s)) }
+.ddu-info .battle-stats strong { font-size:min(calc(52 * var(--s)),calc(29cqi / (var(--gap-digits) + 1.9))) }
+.ddu-info .race-observations > .neighbors { grid-column:1; grid-row:3/5; align-self:stretch; display:flex; flex-direction:column }
+.ddu-info .neighbors table { flex:1 }
+.ddu-info .neighbors .rank-driver { font-size:calc(12 * var(--s)) }
+.ddu-info .race-observations > .pace { grid-column:2; grid-row:3; padding-top:0; align-self:stretch; display:flex; flex-direction:column }
+.ddu-info .race-observations:not(:has(.pace)) > .neighbors { grid-column:1/-1; grid-row:3 }
+.ddu-info .race-observations:not(:has(.pace)) > .tyre-summary { grid-column:1/-1 }
+.ddu-info .race-observations :is(.neighbors,.pace,.tyre-summary) h2 { font-size:calc(22 * var(--s)); margin:calc(5 * var(--s)) 0 }
+.ddu-info .neighbors th { font-size:calc(14 * var(--s)); height:calc(24 * var(--s)) }
+.ddu-info .neighbors td { height:calc(36 * var(--s)); font-size:calc(17 * var(--s)) }
+.ddu-info .neighbors td,.ddu-info .neighbors th { padding-inline:calc(5 * var(--s)) }
+.ddu-info .neighbors th:first-child { width:20% }
+.ddu-info .neighbors th:last-child { width:29% }
+.ddu-info .pace-calls { flex:1; grid-template-columns:minmax(0,1fr); grid-auto-rows:1fr; gap:calc(6 * var(--s)); margin:0 }
+.ddu-info .pace h2 small { font-size:calc(15 * var(--s)) }
+.ddu-info .pace-line {
+  grid-template-columns:auto 1fr auto; grid-template-rows:calc(28 * var(--s)) auto;
+  align-content:center; gap:calc(7 * var(--s)); padding:calc(4 * var(--s)) calc(10 * var(--s)); border:0; font-size:calc(17 * var(--s));
+}
+.ddu-info .pace-opponent { color:#d7d7df; flex-wrap:nowrap; font-size:calc(16 * var(--s)); gap:calc(6 * var(--s)) }
+.ddu-info .pace-opponent .rank-driver { font-size:calc(15 * var(--s)) }
+.ddu-info .ddu-pace-delta { grid-area:1/2; place-self:center; font-size:calc(16 * var(--s)); white-space:nowrap }
+.ddu-info .ddu-pace-delta[data-wide=true] { font-size:calc(14 * var(--s)) }
+.ddu-info .ddu-pace-delta[data-pace=faster] { color:#61ed94 }
+.ddu-info .ddu-pace-delta[data-pace=slower] { color:#ff7974 }
+.ddu-info .pace-line strong { grid-area:2/1/3/3; justify-self:start; font-size:calc(21 * var(--s)); line-height:1.15 }
+.ddu-info .pace-line small { grid-column:1/-1; font-size:calc(14 * var(--s)); line-height:1.15 }
+.ddu-info .pace-line .rival-plan { display:contents }
+.ddu-info .rival-plan span { grid-area:1/3; place-self:center end; color:#d7d7df; font-size:calc(16 * var(--s)); white-space:nowrap }
+.ddu-info .rival-plan b { grid-area:2/2/3/4; justify-self:end; color:var(--gold); font-size:calc(21 * var(--s)); line-height:1.15; white-space:nowrap }
+.ddu-info .pace-line:has(.rival-window) { row-gap:calc(4 * var(--s)); grid-template-rows:calc(25 * var(--s)) auto auto }
+.ddu-info .rival-window {
+  grid-column:1/-1; display:flex; justify-content:space-between; color:var(--muted);
+  font-size:calc(14 * var(--s)); line-height:1.3; white-space:nowrap;
+}
+.ddu-info .rival-window em { font-style:normal; color:var(--gold) }
+.ddu-info .pace-empty { display:grid; align-items:center; font-size:calc(17 * var(--s)) }
+.ddu-info .race-observations:has(.pace) { row-gap:calc(4 * var(--s)) }
+.ddu-info .race-observations:has(.pace) :is(.neighbors,.pace,.tyre-summary) h2 { margin:calc(3 * var(--s)) 0; font-size:calc(20 * var(--s)) }
+.ddu-info .race-observations > .tyre-summary { grid-column:2; grid-row:4; padding:0 0 2px }
+.ddu-info .current-set { margin:0 }
+.ddu-info .tyre-summary .race-tyre { --tyre-size:calc(40 * var(--s)); font-size:calc(21 * var(--s)) }
+.ddu-info .tyre-life b { font-size:calc(18 * var(--s)); white-space:nowrap }
+.ddu-info .tyre-life small { font-size:calc(13 * var(--s)); white-space:nowrap }
+
+.quali-map-wait { display:grid; place-items:center; color:#9899a2; background:#15151a }
