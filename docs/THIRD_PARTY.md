@@ -1,5 +1,9 @@
 # 외부 코드 및 데이터
 
+DT5 첫 화면은 PFM21의 F1 26 v1.2.1 배포본에 포함된 v1.2 NO LEDs 템플릿임. 원본 ZIP의 SHA-256은 `b5ab870ecdc68a0374d6e878a6bdc6e0d53446cadc7324286a843e77a19781e5`임. 동봉 안내의 재판매 금지와 제작자 표시 조건을 따르며 계기판은 사용자 로컬 SimHub에 설치함. 로컬 Screen1에 대기 표시를 켰고, Timing Screen.djson 순위 24칸의 ARGB 값에 빠진 #을 복구함. GarySwallow 6.6.7 공식 ZIP과 RaycerRay 공식 ZIP의 SHA-256은 각각 `b77aed0a187211d8fede6ed9cd3a8905256b80df246643d5418062310104f61c`, `e55a6876d6162b74fb5f1971f7e015ee426aab881b858ddcb460ca6ef04c858f`임. [PFM21](https://www.overtake.gg/downloads/f1-26-simhub-dashboard-by-pfm21.84768/) · [GarySwallow](https://www.overtake.gg/downloads/simhub-tv-style-side-scrolling-leaderboards-timings-sidescreen.18746/) · [RaycerRay](https://raycerraysimracing.com/plugin/)
+
+무전 시작음은 사용자 설치본의 `audio/2025/soundbanks/sfx.bnk`에서 시작 시 읽는다. `F1_25.exe`의 `play_hud_radio_activate` → metadata.bnk Event 2362562419 → Play Action 653479252 → Sound 442869184 → 미디어 52913729. 샘플을 수정하지 않고 PCM WAV 헤더만 구성한다. 게임 음원은 저장소에 포함하지 않는다.
+
 Windows 앱 창은 [pywebview 6.2.1](https://pypi.org/project/pywebview/6.2.1/) 배포판(BSD-3-Clause)과 설치된 Microsoft Edge WebView2 Runtime을 사용한다. Python 패키지 버전은 requirements-web-lock.txt에 고정했다.
 
 - [mgauna-ar/f1game-telemetry-go](https://github.com/mgauna-ar/f1game-telemetry-go/tree/f318f82ef6d87c497fe166d68079de7c1689d44e), MIT © 2025 f1game-telemetry-go contributors. 편입 파일은 web/src/vendor/ 아래에 원본 frontend/src 경로대로 보존함. 예외적으로 utils/parseDriverName.ts는 store/useTelemetryStore.ts의 같은 함수를 분리했고, components/LeaderboardTower.tsx의 해당 import를 교체함. 24대 단일 표는 앱 레이아웃을 사용하고 원본 utils/formatters.ts로 랩·갭·섹터를 표시함. 원본 고지는 web/src/vendor/LICENSE. React 및 React DOM·Zustand(MIT), Lucide React(ISC, Feather 계열 MIT 고지 포함) 등 npm 배포물은 web/package-lock.json에 고정. 원본 아이콘 브랜드·게임 로고·폰트 파일은 따로 가져오지 않음.
@@ -45,3 +49,7 @@ GP 전략 기능은 공식 PyPI 패키지 `openai-codex==0.167.2`와 `openai-cod
 
 피트 MFD 화면 판독은 Windows CPython 3.11 환경에서 [opencv-python-headless 4.12.0.88](https://pypi.org/project/opencv-python-headless/4.12.0.88/), [NumPy 2.2.6](https://pypi.org/project/numpy/2.2.6/), [Pillow 11.3.0](https://pypi.org/project/pillow/11.3.0/)의 배포 wheel을 사용한다. 각각 OpenCV Apache-2.0 및 wheel 패키징·번들 라이선스, NumPy BSD-3-Clause 및 번들 고지, Pillow MIT-CMU가 적용된다. assets/mfd-next-tyre-ko.png는 사용자가 제공한 한국어 피트 MFD 캡처에서 다음 타이어 글자 영역만 이진화한 현지 판독 템플릿이다.
 로컬 무전은 선택 설치한 [faster-whisper 1.2.1](https://github.com/SYSTRAN/faster-whisper)과 번들 VAD, [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp/tree/f1a6924789883bd92eeb59176793a94af55730b3)의 빌드 라이브러리를 사용한다. 두 런타임의 라이선스는 MIT. 앱의 Windows 오디오 입출력과 무전 처리는 `voice/`에 있고, 모델 가중치와 음성 참조 파일은 로컬 런타임에서 읽는다.
+
+# 무전 출력 언어 판별
+
+영어 재생 검사에는 [py3langid 0.4.0](https://pypi.org/project/py3langid/0.4.0/)의 배포 wheel을 사용한다. 배포 라이선스는 BSD-3-Clause이며 원본 langid.py는 BSD-2-Clause이다.

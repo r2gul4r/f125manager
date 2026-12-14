@@ -12,4 +12,5 @@ dist/
 .ruff_cache/
 
 /data/recordings/
+/data/strategy-errors-v1.csv
 /output/
